@@ -2,7 +2,9 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.7
+## Current milestone: 0.7.1
+
+Layout fixes: configuration has its own sidebar space, the Edit/Perform switch no longer wraps its label, and narrow windows allow horizontal scrolling to reach every control.
 
 - One initial synth; add/remove up to 16 independently routed tracks.
 - Moog Matriarch, Moog Sirin and Korg Phase8 hardware profiles, documented Vibes controls and MIDI cleanup.

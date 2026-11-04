@@ -674,9 +674,9 @@ struct Player: View {
                 Spacer()
                 Toggle("configuration", isOn: $showConfiguration).toggleStyle(.button)
                 Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
-                    .pickerStyle(.segmented).frame(width: 170)
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 170)
             }
-            Text("generative USB MIDI   /   0.7").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.7.1").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -685,7 +685,11 @@ struct Player: View {
             }.disabled(session.fault)
             compositionControls
             HStack(alignment: .top, spacing: 12) {
-            ScrollView {
+                if showConfiguration {
+                    ConfigurationSidebar(session: session)
+                }
+                GeometryReader { available in
+            ScrollView([.horizontal, .vertical]) {
                 VStack(spacing: 18) {
                     if perform { PerformanceGlobals(session: session) }
                     else { SoundNoisePanel(session: session) }
@@ -733,9 +737,11 @@ struct Player: View {
                     }
                 }
                 .padding(.vertical, 8)
+                .frame(width: max(1116, available.size.width), alignment: .topLeading)
+            }
+                }
             }
             .frame(minHeight: 340, maxHeight: .infinity)
-            }
             TransportBar(session: session)
         }
         .padding(22)
@@ -743,13 +749,6 @@ struct Player: View {
         .background {
             ReactiveBackground(tracks: session.tracks, running: session.running, activity: session.activity)
                 .ignoresSafeArea()
-        }
-        .overlay(alignment: .leading) {
-            if showConfiguration {
-                ConfigurationSidebar(session: session)
-                    .padding(.top, 185).padding(.bottom, 75).padding(.leading, 22)
-                    .shadow(color: .black.opacity(0.8), radius: 16, x: 8)
-            }
         }
         .preferredColorScheme(.dark)
         .onAppear(perform: refresh)
