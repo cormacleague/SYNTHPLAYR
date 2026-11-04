@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-struct Track: Identifiable {
-    let id = UUID()
+struct Track: Identifiable, Codable {
+    var id = UUID()
     var enabled = false
     var profile: Profile
     var destination: UInt32 = 0
@@ -22,6 +22,8 @@ struct Track: Identifiable {
     var vibeGroup = ""
     var noise = NoiseSettings()
     var internalSettings = InternalSettings()
+    var harmonyRole = HarmonyRole.independent
+    var chordBias = 0.8
 
     init(_ profile: Profile, density: Double, division: Int, previewChannel: UInt8) {
         self.previewChannel = previewChannel
@@ -51,10 +53,17 @@ final class PlaybackDisplay: ObservableObject {
     @Published var waveValues: [UUID: Double] = [:]
     var seconds = 0.0
     @Published var turns = 0
+    @Published var chordIndex = 0
 }
 
 final class Session: ObservableObject {
     let display = PlaybackDisplay()
+    @Published var harmony = HarmonySettings()
+    @Published var harmonyError = ""
+    private var lastHarmonySettings: HarmonySettings?
+    private var lastHarmonyRoot = -1
+    private var lastHarmonyScale = Scale.minor
+    private var lastHarmonyConfigs: [Route: HarmonyVoiceConfig] = [:]
     @Published var tracks = [
         Track(.matriarch, density: 0.75, division: 2, previewChannel: 0)
     ]
@@ -88,7 +97,7 @@ final class Session: ObservableObject {
     var playheads: [Route: Int] = [:]
     @Published var seed = Int.random(in: 1...999999)
     @Published var capture: Snapshot?
-    struct Snapshot {
+    struct Snapshot: Codable {
         let tracks: [Track]
         let bpm: Double
         let root: Int
@@ -102,6 +111,7 @@ final class Session: ObservableObject {
         let rollOnHit: Bool
         let masterTrack: UUID?
         let turnEvents: [TurnEvent]
+        let harmony: HarmonySettings
     }
     @Published var confirmReset = false
     let midi = MIDI()
@@ -218,7 +228,7 @@ final class Session: ObservableObject {
     func save() {
         capture = Snapshot(tracks: tracks, bpm: bpm, root: root, scale: scale, seed: seed,
                            chaos: chaos, motions: motions, diceSides: diceSides, rollScope: rollScope,
-                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents)
+                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony)
         message = "Captured settings and random seeds."
     }
 
@@ -242,6 +252,8 @@ final class Session: ObservableObject {
         rollOnHit = capture.rollOnHit
         masterTrack = capture.masterTrack
         turnEvents = capture.turnEvents
+        harmony = capture.harmony
+        lastHarmonySettings = nil
         if wasRunning { play(tracks, bpm: bpm, root: root, scale: scale) }
         else { message = "Capture restored. Press Play to replay from the beginning." }
     }
@@ -253,6 +265,11 @@ final class Session: ObservableObject {
 
     func play(_ tracks: [Track], bpm: Double, root: Int, scale: Scale) {
         guard !fault, !running else { return }
+        harmony.anchor = 0
+        if harmony.enabled {
+            do { _ = try harmony.plan(key: root, scale: scale) }
+            catch { message = error.localizedDescription; return }
+        }
         let endpoints = Set(midi.destinations().map(\.id))
         let start = ProcessInfo.processInfo.systemUptime
         var voices: [Voice] = []
@@ -264,7 +281,7 @@ final class Session: ObservableObject {
             }
             let notes = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
                                    high: track.high, root: root, scale: scale)
-            guard !notes.isEmpty else {
+            guard !notes.isEmpty || (harmony.enabled && track.harmonyRole != .independent && track.profile != .phase8) else {
                 message = "\(track.profile.rawValue) needs a valid range containing a scale note."
                 return
             }
@@ -289,6 +306,8 @@ final class Session: ObservableObject {
             message = "Enable at least one track and give each its own output/channel pair."
             return
         }
+        lastHarmonySettings = nil
+        applyHarmony()
         transportStart = start
         nextMotion = start
         elapsed = 0
@@ -343,6 +362,9 @@ final class Session: ObservableObject {
             return
         }
         processTurns()
+        let time = engine.musicalTime
+        let chord = harmony.index(at: harmony.unit == .turns ? Double(time.turns) : time.beats)
+        if display.chordIndex != chord { display.chordIndex = chord }
         handleHits(at: now)
         let positions = Dictionary(uniqueKeysWithValues: engine.voices.compactMap { voice -> (Route, Int)? in
             guard let ring = voice.ring, voice.step > 0 else { return nil }
@@ -361,6 +383,38 @@ final class Session: ObservableObject {
                 lastAutoRoll = now
                 roll(wheel: true)
             }
+        }
+    }
+
+    func advanceHarmony() {
+        guard !harmony.steps.isEmpty else { return }
+        let time = engine.musicalTime
+        let units = harmony.unit == .turns ? Double(time.turns) : time.beats
+        harmony.cursor = (harmony.index(at: units) + 1) % harmony.steps.count
+        harmony.anchor = units
+        display.chordIndex = harmony.cursor
+        applyHarmony()
+    }
+
+    func applyHarmony() {
+        var configs: [Route: HarmonyVoiceConfig] = [:]
+        for track in tracks where track.enabled {
+            // Phase8 keeps physical slot assignments. Percussion remains non-harmonic.
+            let role = track.profile == .phase8 || (track.usesPreview && track.internalSettings.sound.percussion)
+                ? HarmonyRole.independent : track.harmonyRole
+            configs[track.route] = HarmonyVoiceConfig(role: role, bias: track.chordBias,
+                low: track.low, high: max(track.low, track.high),
+                maximumNotes: track.usesPreview || track.profile == .matriarch ? 4 : 1)
+        }
+        guard lastHarmonySettings != harmony || lastHarmonyRoot != root || lastHarmonyScale != scale || lastHarmonyConfigs != configs else { return }
+        do {
+            let plan = harmony.enabled ? try harmony.plan(key: root, scale: scale) : nil
+            engine.installHarmony(plan, configs: configs)
+            lastHarmonySettings = harmony; lastHarmonyRoot = root; lastHarmonyScale = scale; lastHarmonyConfigs = configs
+            if !harmonyError.isEmpty { harmonyError = "" }
+        } catch {
+            let detail = error.localizedDescription + " Playback keeps the last valid progression."
+            if harmonyError != detail { harmonyError = detail }
         }
     }
 
@@ -389,6 +443,10 @@ final class Session: ObservableObject {
                     for index in indices { tracks[index].density = event.amount }
                 case .chaos: chaos = event.amount
                 case .scale: scale = event.scale
+                case .advanceChord: advanceHarmony()
+                case .rollDice:
+                    let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
+                    roll(wheel: false, sides: event.diceSides, suppliedOutcome: face)
                 case .wavePhase:
                     for index in motions.indices { motions[index].phase = event.amount }
                 }
@@ -407,17 +465,18 @@ final class Session: ObservableObject {
         motions.append(wave)
     }
 
-    func roll(wheel: Bool) {
+    func roll(wheel: Bool, sides: Int? = nil, suppliedOutcome: Int? = nil) {
+        let sides = sides ?? diceSides
         guard !fault else { return }
         if lastRollSeed != seed { chanceRandom = PhraseRandom(state: UInt64(clamping: seed)); lastRollSeed = seed }
         let wasRunning = running
         let eligible = tracks.indices.filter { !tracks[$0].locked && !tracks[$0].noise.frozen }
         guard let first = eligible.first else { rollResult = "Unlock or unfreeze a track first."; return }
-        let result = wheel ? ChanceState.weighted(tracks[first].noise.weights, random: &chanceRandom)
-            : Int.random(in: 0..<diceSides, using: &chanceRandom)
+        let result = suppliedOutcome ?? (wheel ? ChanceState.weighted(tracks[first].noise.weights, random: &chanceRandom)
+            : Int.random(in: 0..<sides, using: &chanceRandom))
         wheelResult = result % 8
         wheelTurns += 1080 + Double(result) * 45
-        rollResult = wheel ? "Wheel: degree/slot \(result + 1)" : "D\(diceSides): \(result + 1)"
+        rollResult = wheel ? "Wheel: degree/slot \(result + 1)" : "d\(sides): \(result + 1)"
         for index in eligible {
             if rollScope == "Pitch" || rollScope == "All" {
                 tracks[index].noise.motif = (0..<8).map { step in (result + step * Int.random(in: 0...3, using: &chanceRandom)) % 8 }
@@ -445,6 +504,7 @@ final class Session: ObservableObject {
 
     func updateMotion(at seconds: Double) {
         guard running, !fault else { return }
+        applyHarmony()
         engine.setClock(bpm: bpm, turnLength: masterLength, at: ProcessInfo.processInfo.systemUptime)
         for track in tracks where track.enabled {
             let pool = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
@@ -570,6 +630,8 @@ struct Player: View {
             ScrollView {
                 VStack(spacing: 18) {
                     SoundNoisePanel(session: session)
+                    HarmonyPanel(session: session, display: session.display)
+                    TurnSequencer(session: session, display: session.display)
                     TurnsPanel(session: session, display: session.display)
                     MotionPanel(session: session)
                     ForEach($session.tracks) { $track in
@@ -637,6 +699,8 @@ struct Player: View {
                 }
                 .glassButton()
             }
+            Button("save session", action: session.saveSessionFile).disabled(session.fault)
+            Button("open session", action: session.openSessionFile).disabled(session.fault)
             Spacer()
             Text("Session seed").font(Theme.labelFont).foregroundColor(Theme.engraving)
             TextField("Session seed", value: $session.seed, format: .number)

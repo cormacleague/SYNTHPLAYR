@@ -382,6 +382,7 @@ struct TurnsPanel: View {
                         Picker("action", selection: $event.action) {
                             ForEach(TurnAction.allCases) { Text($0.rawValue).tag($0) }
                         }.frame(width: 185)
+                        if event.action == .rollDice { DiceSelector(sides: $event.diceSides) }
                         if [.rotate, .motif, .density].contains(event.action) {
                             Picker("target", selection: $event.target) {
                                 Text("all unlocked").tag(Optional<UUID>.none)

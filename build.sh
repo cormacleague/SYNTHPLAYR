@@ -20,7 +20,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 for arch in arm64 x86_64; do
-    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -O -target "$arch-apple-macosx13.0" Generative.swift Turns.swift Engine.swift MIDI.swift Preview.swift Theme.swift Vibes.swift GenerativeUI.swift Controls.swift WaveShader.swift Waves.swift App.swift -o "$tmp/$arch"
+    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -O -target "$arch-apple-macosx13.0" Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift Preview.swift Theme.swift Vibes.swift GenerativeUI.swift HarmonyUI.swift Persistence.swift Controls.swift WaveShader.swift Waves.swift App.swift -o "$tmp/$arch"
 done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/SYNTHPLAYR"
 codesign --force --sign - "$app"

@@ -385,6 +385,20 @@ struct TrackStrip: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(fault)
             }
+            HStack {
+                Picker("harmony", selection: $track.harmonyRole) {
+                    ForEach(HarmonyRole.allCases.filter { $0 != .chords || track.usesPreview || track.profile == .matriarch }) {
+                        Text($0.rawValue).tag($0)
+                    }
+                }.frame(width: 230)
+                if track.harmonyRole == .tones {
+                    Text("chord tones \(Int(track.chordBias * 100))%").font(.caption)
+                    Slider(value: $track.chordBias, in: 0...1)
+                }
+                if track.harmonyRole == .chords && !track.usesPreview {
+                    Text("set Matriarch VOICE MODE to 4; envelopes/filter are shared").font(.caption).foregroundColor(.secondary)
+                }
+            }.disabled(fault || track.profile == .phase8 || (track.usesPreview && track.internalSettings.sound.percussion))
             ringControls
             NoiseEditor(track: $track, fault: fault)
         }

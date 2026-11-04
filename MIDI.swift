@@ -4,6 +4,7 @@ import Foundation
 struct Destination: Identifiable {
     let id: UInt32
     let name: String
+    var uniqueID: Int32? = nil
 }
 
 final class MIDI {
@@ -28,7 +29,9 @@ final class MIDI {
             var label: Unmanaged<CFString>?
             MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &label)
             let name = label.map { $0.takeRetainedValue() as String } ?? "MIDI output"
-            return Destination(id: endpoint, name: "\(name) [\(endpoint)]")
+            var uniqueID: Int32 = 0
+            let validID = MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID) == noErr
+            return Destination(id: endpoint, name: "\(name) [\(endpoint)]", uniqueID: validID ? uniqueID : nil)
         }
     }
 

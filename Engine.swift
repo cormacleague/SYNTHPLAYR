@@ -1,6 +1,6 @@
 import Foundation
 
-enum Profile: String, CaseIterable, Identifiable {
+enum Profile: String, CaseIterable, Identifiable, Codable {
     case matriarch = "Moog Matriarch"
     case sirin = "Moog Sirin"
     case phase8 = "Korg Phase8"
@@ -15,7 +15,7 @@ enum Profile: String, CaseIterable, Identifiable {
     var panicCC: [UInt8] { self == .phase8 ? [123, 120] : [64, 123, 120] }
 }
 
-enum Scale: String, CaseIterable, Identifiable {
+enum Scale: String, CaseIterable, Identifiable, Codable {
     case major, minor, dorian, mixolydian, pentatonic, chromatic
     case majorPentatonic, harmonicMinor, phrygian, blues, wholeTone
     case hirajoshi, inSen, hijaz, bhairav, todi
@@ -56,7 +56,7 @@ enum Scale: String, CaseIterable, Identifiable {
     }
 }
 
-struct Ring: Equatable {
+struct Ring: Equatable, Codable {
     var steps = 16
     var hits = 5
     var rotation = 0
@@ -207,7 +207,36 @@ final class Engine {
         timer.resume()
     }
     deinit { clock?.cancel() }
-    private var held: [Route: Int] = [:]
+    private var held: [Route: Set<Int>] = [:]
+    private var harmony: HarmonyPlan?
+    private var harmonyVoices: [Route: HarmonyVoiceData] = [:]
+
+    func installHarmony(_ plan: HarmonyPlan?, configs: [Route: HarmonyVoiceConfig]) {
+        // Build voicings on the caller's control thread, outside the scheduling lock.
+        var data: [Route: HarmonyVoiceData] = [:]
+        let profiles = Dictionary(uniqueKeysWithValues: voices.map { ($0.route,$0.profile) })
+        if let plan {
+            for (route, requested) in configs where requested.low <= requested.high {
+                var config = requested
+                let limit = route.endpoint == UInt32.max || profiles[route] == .matriarch ? 4 : 1
+                config.maximumNotes = max(1,min(limit,config.maximumNotes))
+                var previous: [Int] = []
+                var voicings: [[Int]] = []
+                for (index, chord) in plan.chords.enumerated() {
+                    let notes = Voicing.notes(chord, low: config.low, high: config.high, count: config.maximumNotes,
+                                              inversion: plan.settings.steps[index].inversion,
+                                              style: plan.settings.style, previous: previous)
+                    voicings.append(notes); previous = notes
+                }
+                let range = config.low...config.high
+                data[route] = HarmonyVoiceData(config: config,
+                    tones: plan.chords.map { chord in range.filter { chord.pitchClasses.contains($0 % 12) } },
+                    roots: plan.chords.map { chord in range.filter { $0 % 12 == chord.root } }, voicings: voicings)
+            }
+        }
+        stateLock.lock(); defer { stateLock.unlock() }
+        harmony = plan; harmonyVoices = data
+    }
     private(set) var hits: [Route] = []
     private var used: [Route: Profile] = [:]
 
@@ -227,7 +256,8 @@ final class Engine {
     private func release(_ route: Route, note: Int) -> Bool {
         let status: UInt8 = used[route] == .phase8 ? 0x90 : 0x80
         guard send(route, [status | route.channel, UInt8(note), 0]) else { return false }
-        held.removeValue(forKey: route)
+        held[route]?.remove(note)
+        if held[route]?.isEmpty == true { held.removeValue(forKey: route) }
         return true
     }
 
@@ -282,8 +312,8 @@ final class Engine {
         hits = []
         for index in storedVoices.indices {
             var voice = storedVoices[index]
-            if let note = held[voice.route], now >= min(voice.releaseAt, voice.next) {
-                guard release(voice.route, note: note) else { return false }
+            if let notes = held[voice.route], now >= min(voice.releaseAt, voice.next) {
+                for note in notes.sorted() { guard release(voice.route, note: note) else { return false } }
             }
             if now >= voice.next {
                 let skipped = Int((now - voice.next) / voice.interval)
@@ -295,30 +325,54 @@ final class Engine {
                 let amount = voice.noise.map { $0.frozen ? 0 : $0.rhythm * voice.chaos } ?? 1
                 let orderedHit = Double(((voice.step - 1) * 7) % 16) / 16
                 let threshold = orderedHit * (1 - amount) + randomHit * amount
-                if hit && !voice.notes.isEmpty && threshold < voice.density {
+                var availableNotes = voice.notes
+                if availableNotes.isEmpty, let harmony, let data = harmonyVoices[voice.route], data.config.role != .independent {
+                    availableNotes = data.tones[harmony.index(musicalClock)]
+                }
+                if hit && !availableNotes.isEmpty && threshold < voice.density {
                     var note: Int
                     var velocity = 88
                     if let settings = voice.noise {
                         let chaos = settings.frozen ? 0 : voice.chaos
-                        let motifIndex = settings.motif[(voice.step - 1) % settings.motif.count] % voice.notes.count
+                        let motifIndex = settings.motif[(voice.step - 1) % settings.motif.count] % availableNotes.count
                         let vary = Double.random(in: 0..<1, using: &voice.pitchRandom) < chaos * settings.pitch
-                        let choice = vary ? voice.chance.pick(count: voice.notes.count, settings: settings,
+                        let choice = vary ? voice.chance.pick(count: availableNotes.count, settings: settings,
                                                              random: &voice.pitchRandom) : motifIndex
-                        let index = voice.pitchPosition.map { min(voice.notes.count - 1, Int(($0 * Double(voice.notes.count - 1)).rounded())) } ?? choice
-                        note = voice.notes[index]
+                        let index = voice.pitchPosition.map { min(availableNotes.count - 1, Int(($0 * Double(availableNotes.count - 1)).rounded())) } ?? choice
+                        note = availableNotes[index]
                         if voice.profile != .phase8 && Double.random(in: 0..<1, using: &voice.pitchRandom) < chaos * settings.outside {
-                            note = Int.random(in: voice.notes.first!...voice.notes.last!, using: &voice.pitchRandom)
+                            note = Int.random(in: availableNotes.first!...availableNotes.last!, using: &voice.pitchRandom)
                         }
                         velocity += Int(Double.random(in: -38...38, using: &voice.random) * chaos * settings.velocity)
                     } else {
-                        let nearby = voice.notes.filter { abs($0 - (voice.previous ?? $0)) <= 5 }
-                        note = nearby.randomElement(using: &voice.pitchRandom) ?? voice.notes.randomElement(using: &voice.pitchRandom)!
+                        let nearby = availableNotes.filter { abs($0 - (voice.previous ?? $0)) <= 5 }
+                        note = nearby.randomElement(using: &voice.pitchRandom) ?? availableNotes.randomElement(using: &voice.pitchRandom)!
                     }
                     if let position = voice.velocityPosition { velocity = 1 + Int(position * 126) }
-                    // Retain the note even when delivery is uncertain.
-                    held[voice.route] = note
-                    guard send(voice.route, [0x90 | voice.route.channel, UInt8(note), UInt8(max(1, min(127, velocity)))])
-                    else { return false }
+                    var sounding = [note]
+                    if let harmony, let data = harmonyVoices[voice.route], data.config.role != .independent {
+                        let chordIndex = harmony.index(musicalClock)
+                        switch data.config.role {
+                        case .roots:
+                            sounding = data.roots[chordIndex].first.map { [$0] } ?? []
+                        case .tones:
+                            if Double.random(in: 0..<1, using: &voice.pitchRandom) < data.config.bias {
+                                sounding = data.tones[chordIndex].randomElement(using: &voice.pitchRandom).map { [$0] } ?? []
+                            }
+                        case .arpeggio:
+                            let tones = data.tones[chordIndex]
+                            sounding = tones.isEmpty ? [] : [tones[(voice.step - 1) % tones.count]]
+                        case .chords: sounding = data.voicings[chordIndex]
+                        case .independent: break
+                        }
+                    }
+                    // Retain each note before sending, including a partially delivered chord.
+                    for pitch in sounding {
+                        held[voice.route, default: []].insert(pitch)
+                        guard send(voice.route, [0x90 | voice.route.channel, UInt8(pitch), UInt8(max(1, min(127, velocity)))]) else { return false }
+                    }
+                    if sounding.isEmpty { storedVoices[index] = voice; continue }
+                    note = sounding[0]
                     hits.append(voice.route)
                     if pendingHits.count < 512 { pendingHits.append(voice.route) }
                     voice.previous = note
@@ -336,8 +390,8 @@ final class Engine {
         pendingHits = []
         storedVoices.removeAll()
         var success = true
-        for (route, note) in Array(held) {
-            if !release(route, note: note) { success = false }
+        for (route, notes) in Array(held) {
+            for note in notes.sorted() { if !release(route, note: note) { success = false } }
         }
         if panic {
             for (route, profile) in used {

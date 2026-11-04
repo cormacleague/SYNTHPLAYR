@@ -40,13 +40,14 @@ struct MusicalClock {
     }
 }
 
-enum TurnAction: String, CaseIterable, Identifiable {
+enum TurnAction: String, CaseIterable, Identifiable, Codable {
     case rotate = "rotate rhythm", motif = "roll motif", density = "set hit chance"
     case chaos = "set randomness", scale = "select scale", wavePhase = "shift wave phase"
+    case advanceChord = "advance chord", rollDice = "roll dice"
     var id: Self { self }
 }
 
-struct TurnEvent: Identifiable {
+struct TurnEvent: Identifiable, Codable {
     var id = UUID()
     var enabled = true
     var every = 4
@@ -56,6 +57,7 @@ struct TurnEvent: Identifiable {
     var amount = 0.5
     var probability = 1.0
     var scale = Scale.minor
+    var diceSides = 6
     func due(_ turn: Int) -> Bool {
         turn > 0 && every > 0 && turn >= offset && (turn - offset) % every == 0
     }

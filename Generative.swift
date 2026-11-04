@@ -2,13 +2,13 @@ import Foundation
 
 func unit(_ value: Double) -> Double { min(1, max(0, value)) }
 
-enum ChanceKind: String, CaseIterable, Identifiable {
+enum ChanceKind: String, CaseIterable, Identifiable, Codable {
     case uniform = "Uniform", weighted = "Weighted", bell = "Bell curve"
     case walk = "Random walk", bag = "Shuffle bag", markov = "Markov"
     var id: Self { self }
 }
 
-struct NoiseSettings {
+struct NoiseSettings: Codable {
     var kind = ChanceKind.walk
     var pitch = 0.5
     var rhythm = 0.3
@@ -68,13 +68,13 @@ struct ChanceState {
     }
 }
 
-enum MotionShape: String, CaseIterable, Identifiable {
+enum MotionShape: String, CaseIterable, Identifiable, Codable {
     case sine = "Sine", triangle = "Triangle", ramp = "Ramp", square = "Square"
     case stepped = "Stepped random", smooth = "Smooth random", envelope = "Hit envelope"
     var id: Self { self }
 }
 
-enum MotionTargetKind: String, CaseIterable, Identifiable {
+enum MotionTargetKind: String, CaseIterable, Identifiable, Codable {
     case vibe = "Vibes control", density = "Hit chance", gate = "Gate", pitch = "Pitch position"
     case chaos = "Randomness", velocity = "Velocity"
     case tone = "Internal brightness", attack = "Internal attack", decay = "Internal decay"
@@ -82,7 +82,7 @@ enum MotionTargetKind: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
-struct MotionTarget: Identifiable {
+struct MotionTarget: Identifiable, Codable {
     var id = UUID()
     var trackID: UUID
     var kind = MotionTargetKind.density
@@ -99,7 +99,7 @@ struct MotionTarget: Identifiable {
     }
 }
 
-struct MotionWave: Identifiable {
+struct MotionWave: Identifiable, Codable {
     var id = UUID()
     var enabled = true
     var shape = MotionShape.sine

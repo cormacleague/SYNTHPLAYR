@@ -1,7 +1,7 @@
 import AVFoundation
 import os
 
-enum InternalSound: String, CaseIterable, Identifiable {
+enum InternalSound: String, CaseIterable, Identifiable, Codable {
     case profile = "Profile preview", keys = "Soft keys", bass = "Warm bass", pluck = "Pluck", pad = "Soft pad"
     case kick = "Kick", snare = "Noise snare", hat = "Closed hat", openHat = "Open hat"
     case clap = "Noise clap", shaker = "Noise shaker", tom = "Tom", noise = "Filtered noise"
@@ -9,7 +9,7 @@ enum InternalSound: String, CaseIterable, Identifiable {
     var percussion: Bool { [.kick, .snare, .hat, .openHat, .clap, .shaker, .tom].contains(self) }
 }
 
-struct InternalSettings {
+struct InternalSettings: Codable {
     var sound = InternalSound.profile
     var tone = 0.45
     var attack = 0.03
@@ -255,7 +255,7 @@ private struct SynthVoice {
 /// The synth without any audio device, so tests can render it directly.
 /// `configure` and `receive` run on one control thread; `render` runs on the audio thread.
 final class PreviewCore {
-    private static let channels = 16
+    private static let channels = 64
     let sampleRate: Double
     private let controlLock = NSRecursiveLock()
     private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
@@ -264,6 +264,7 @@ final class PreviewCore {
     private let voices = UnsafeMutablePointer<SynthVoice>.allocate(capacity: PreviewCore.channels)
     private var noteMaps = [[Int: Int]](repeating: [:], count: PreviewCore.channels)
     private var heldNotes = [Int?](repeating: nil, count: PreviewCore.channels)
+    private var nextSlots = [Int](repeating: 0, count: 16)
 
     init(sampleRate: Double) {
         self.sampleRate = sampleRate
@@ -293,12 +294,12 @@ final class PreviewCore {
         noteMaps[index] = profile == .phase8
             ? Dictionary(uniqueKeysWithValues: zip(notes, Self.slotPitches(root: root, scale: scale)))
             : [:]
-        update(index) { $0.patch = .forProfile(profile) }
+        for slot in 0..<4 { update(index * 4 + slot) { $0.patch = .forProfile(profile) } }
     }
 
     func setSound(channel: UInt8, settings: InternalSettings, profile: Profile) {
         controlLock.lock(); defer { controlLock.unlock() }
-        update(Int(channel & 0x0F)) { $0.patch = .internalPatch(settings, profile: profile) }
+        for slot in 0..<4 { update(Int(channel & 0x0F) * 4 + slot) { $0.patch = .internalPatch(settings, profile: profile) } }
     }
 
     /// Accepts the same bytes as a hardware route, including Note On with velocity 0 as a release.
@@ -307,11 +308,14 @@ final class PreviewCore {
         guard bytes.count == 3 else { return }
         let index = Int(bytes[0] & 0x0F)
         let data = Int(bytes[1])
+        let slots = (index * 4)..<(index * 4 + 4)
         switch bytes[0] & 0xF0 {
         case 0x90 where bytes[2] > 0:
-            heldNotes[index] = data
+            let slot = slots.first(where: { heldNotes[$0] == data }) ?? slots.first(where: { heldNotes[$0] == nil }) ?? (index * 4 + nextSlots[index])
+            nextSlots[index] = (slot - index * 4 + 1) % 4
+            heldNotes[slot] = data
             let pitch = Double(noteMaps[index][data] ?? data)
-            update(index) { control in
+            update(slot) { control in
                 control.velocity = Double(bytes[2]) / 127
                 control.frequency = 440 * pow(2, (pitch - 69) / 12)
                 control.gate = true
@@ -319,17 +323,16 @@ final class PreviewCore {
                 control.noteSerial &+= 1
             }
         case 0x80, 0x90:
-            guard heldNotes[index] == data else { return }
-            heldNotes[index] = nil
-            update(index) { if !$0.patch.percussion { $0.gate = false } }
+            for slot in slots where heldNotes[slot] == data {
+                heldNotes[slot] = nil
+                update(slot) { if !$0.patch.percussion { $0.gate = false } }
+            }
         case 0xB0 where data == 123: // All Notes Off
-            heldNotes[index] = nil
-            update(index) { $0.gate = false }
+            for slot in slots { heldNotes[slot] = nil; update(slot) { $0.gate = false } }
         case 0xB0 where data == 120: // All Sound Off
-            heldNotes[index] = nil
-            update(index) { control in
-                control.gate = false
-                control.kill = true
+            for slot in slots {
+                heldNotes[slot] = nil
+                update(slot) { control in control.gate = false; control.kill = true }
             }
         default:
             break

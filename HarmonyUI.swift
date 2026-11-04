@@ -1,0 +1,141 @@
+import SwiftUI
+private typealias HarmonyState<Value> = SwiftUI.State<Value>
+
+struct HarmonyPanel: View {
+    @ObservedObject var session: Session
+    @ObservedObject var display: PlaybackDisplay
+    @HarmonyState private var expanded = false
+    @HarmonyState private var progressionText = "Em7 Cmaj7 Gmaj7 D7"
+    @HarmonyState private var inputError = ""
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Toggle("follow progression", isOn: $session.harmony.enabled)
+                    Picker("advance by", selection: $session.harmony.unit) {
+                        ForEach(HarmonicUnit.allCases) { Text($0.rawValue).tag($0) }
+                    }.frame(width: 180)
+                    Toggle("loop", isOn: $session.harmony.loop)
+                    Picker("voicing", selection: $session.harmony.style) {
+                        ForEach(VoicingStyle.allCases) { Text($0.rawValue).tag($0) }
+                    }.frame(width: 170)
+                    Stepper("transpose \(session.harmony.transpose)", value: $session.harmony.transpose, in: -12...12)
+                    Button("next chord", action: session.advanceHarmony)
+                }
+                HStack {
+                    TextField("chord symbols or Roman numerals", text: $progressionText)
+                    Button("apply progression") { applyText() }
+                    Menu("presets") {
+                        Button("E minor · Em7 Cmaj7 Gmaj7 D7") {
+                            session.root = 4; session.scale = .minor; progressionText = "Em7 Cmaj7 Gmaj7 D7"; applyText()
+                        }
+                        Button("jazz · ii7 V7 Imaj7") { progressionText = "ii7 V7 Imaj7"; applyText() }
+                        Button("modal · i bVII IV i") { progressionText = "i bVII IV i"; applyText() }
+                        Button("suspended · Csus2 Fsus4 G7 Cmaj7") { progressionText = "Csus2 Fsus4 G7 Cmaj7"; applyText() }
+                    }
+                }
+                ForEach(Array(session.harmony.steps.enumerated()), id: \.element.id) { index, step in
+                    HStack {
+                        Circle().fill(session.harmony.enabled && display.chordIndex == index ? Color.mint : Color.gray.opacity(0.3)).frame(width: 7, height: 7)
+                        Text("\(index + 1)").font(.caption.monospaced())
+                        TextField("chord", text: $session.harmony.steps[index].symbol).frame(width: 100)
+                        Stepper("\(step.duration) \(session.harmony.unit.rawValue)", value: $session.harmony.steps[index].duration, in: 1...64).frame(width: 180)
+                        Stepper("inversion \(step.inversion)", value: $session.harmony.steps[index].inversion, in: 0...3).frame(width: 160)
+                        Button("↑") { session.harmony.steps.swapAt(index,index - 1) }.disabled(index == 0).accessibilityLabel("move chord up")
+                        Button("↓") { session.harmony.steps.swapAt(index,index + 1) }.disabled(index == session.harmony.steps.count - 1).accessibilityLabel("move chord down")
+                        Button("−") { session.harmony.steps.remove(at: index) }.disabled(session.harmony.steps.count == 1).accessibilityLabel("remove chord")
+                        Spacer()
+                    }
+                }
+                HStack {
+                    Button("＋ chord") { session.harmony.steps.append(ProgressionStep(symbol: "Cmaj7")) }.disabled(session.harmony.steps.count >= 32)
+                    Text("choose bass roots, chord tones, arpeggio or chord voicing on each synth").font(.caption).foregroundColor(.secondary)
+                }
+                if !inputError.isEmpty { Text(inputError).font(.caption).foregroundColor(.orange) }
+                if !session.harmonyError.isEmpty { Text(session.harmonyError).font(.caption).foregroundColor(.orange) }
+                Text("absolute symbols keep their named roots; Roman numerals follow key/mode. Chord tones may lie outside the scale. Phase8 and drums retain their slot/rhythm behavior.")
+                    .font(.caption).foregroundColor(.secondary)
+            }.padding(.top, 10)
+        } label: {
+            let index = min(display.chordIndex, max(0,session.harmony.steps.count - 1))
+            Text("harmony · \(session.harmony.enabled && !session.harmony.steps.isEmpty ? session.harmony.steps[index].symbol : "independent")")
+                .font(.headline.monospaced())
+        }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
+            .disabled(session.fault)
+    }
+    private func applyText() {
+        let symbols = progressionText.replacingOccurrences(of: "→", with: " ").replacingOccurrences(of: ",", with: " ").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !symbols.isEmpty, symbols.count <= 32 else { inputError = "enter 1–32 chords"; return }
+        do {
+            for symbol in symbols { _ = try Chord.parse(symbol, key: session.root, scale: session.scale) }
+            session.harmony.steps = symbols.map { ProgressionStep(symbol: $0) }
+            session.harmony.cursor = 0
+            let time = session.engine.musicalTime
+            session.harmony.anchor = session.harmony.unit == .turns ? Double(time.turns) : time.beats
+            session.harmony.enabled = true
+            inputError = ""
+        } catch { inputError = error.localizedDescription }
+    }
+}
+
+struct TurnSequencer: View {
+    @ObservedObject var session: Session
+    @ObservedObject var display: PlaybackDisplay
+    @HarmonyState private var selected: Int? = nil
+    @HarmonyState private var page = 0
+    @HarmonyState private var follow = true
+    private var current: Int { display.turns + 1 }
+    private var first: Int { (follow ? (current - 1) / 16 : page) * 16 + 1 }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("turn sequencer").font(.headline.monospaced())
+                Text(session.running ? "playing turn \(current)" : "next: turn \(current)").font(.caption).foregroundColor(.mint)
+                Spacer()
+                Toggle("follow", isOn: $follow)
+                Button("←") { page = max(0,(first - 1) / 16 - 1); follow = false }.accessibilityLabel("previous sixteen turns")
+                Text("\(first)–\(first + 15)").font(.caption.monospaced())
+                Button("→") { page = (first - 1) / 16 + 1; follow = false }.accessibilityLabel("next sixteen turns")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 16), spacing: 6) {
+                ForEach(first..<(first + 16), id: \.self) { turn in
+                    let events = session.turnEvents.filter { $0.enabled && $0.due(turn) }
+                    Button { selected = turn } label: {
+                        VStack(spacing: 5) {
+                            Text("\(turn)").font(.caption.monospaced().bold())
+                            Text(chord(turn)).font(.system(size: 10, design: .monospaced)).lineLimit(1)
+                            if let die = events.first(where: { $0.action == .rollDice }) {
+                                DiceIcon(sides: die.diceSides).frame(width: 28,height: 28)
+                            } else {
+                                Image(systemName: events.isEmpty ? "minus" : "sparkles").frame(height: 28)
+                                    .foregroundColor(events.isEmpty ? .secondary : .orange)
+                            }
+                            Text(events.isEmpty ? "—" : "\(events.count) event\(events.count == 1 ? "" : "s")").font(.system(size: 9))
+                        }.frame(maxWidth: .infinity).padding(.vertical,8)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(turn == current ? Color.teal.opacity(0.3) : Color.black.opacity(0.25)))
+                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(turn == selected ? Color.orange : turn == current ? Color.mint : .white.opacity(0.1)))
+                    }.buttonStyle(.plain).accessibilityLabel("turn \(turn), \(chord(turn)), \(events.count) scheduled events")
+                }
+            }
+            if let turn=selected {
+                let events=session.turnEvents.filter { $0.enabled && $0.due(turn) }
+                HStack(alignment: .top) {
+                    Text("at end of turn \(turn)").font(.caption.bold())
+                    if events.isEmpty { Text("no scheduled events").font(.caption).foregroundColor(.secondary) }
+                    ForEach(events) { event in
+                        Text("\(event.action.rawValue)\(event.action == .rollDice ? " d\(event.diceSides)" : "") · \(Int(event.probability * 100))%")
+                            .font(.caption).padding(4).background(Color.white.opacity(0.06)).cornerRadius(4)
+                    }
+                    Spacer()
+                }
+            }
+            Text("boxes show turns; markers fire at each turn’s end. Chords show the planned progression at turn start; live rolls/edits may change it.")
+                .font(.caption2).foregroundColor(.secondary)
+        }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
+    }
+    private func chord(_ turn: Int) -> String {
+        guard session.harmony.enabled, !session.harmony.steps.isEmpty else { return "" }
+        let units = session.harmony.unit == .turns ? Double(turn - 1) : Double(turn - 1) * session.masterLength
+        return session.harmony.steps[session.harmony.index(at: units)].symbol
+    }
+}
