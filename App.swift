@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+private typealias AppState<Value> = SwiftUI.State<Value>
 
 struct Track: Identifiable, Codable {
     var id = UUID()
@@ -24,6 +25,8 @@ struct Track: Identifiable, Codable {
     var internalSettings = InternalSettings()
     var harmonyRole = HarmonyRole.independent
     var chordBias = 0.8
+    var useChance = false
+    var muted = false
 
     init(_ profile: Profile, density: Double, division: Int, previewChannel: UInt8) {
         self.previewChannel = previewChannel
@@ -59,6 +62,7 @@ final class PlaybackDisplay: ObservableObject {
 final class Session: ObservableObject {
     let display = PlaybackDisplay()
     @Published var harmony = HarmonySettings()
+    @Published var decision = ChanceConfig()
     @Published var harmonyError = ""
     private var lastHarmonySettings: HarmonySettings?
     private var lastHarmonyRoot = -1
@@ -112,18 +116,24 @@ final class Session: ObservableObject {
         let masterTrack: UUID?
         let turnEvents: [TurnEvent]
         let harmony: HarmonySettings
+        let decision: ChanceConfig
     }
     @Published var confirmReset = false
     let midi = MIDI()
-    lazy var sendControl: Engine.Send = midi.send
+    lazy var sendControl: Engine.Send = { [midi, trace] route, bytes in
+        let result = midi.send(route, bytes); trace.record(route, bytes, success: result); return result
+    }
     let preview = PreviewSynth()
     let activity = NoteActivity()
-    lazy var engine = Engine { [midi, preview, activity] route, bytes in
+    let trace = MIDITrace()
+    lazy var engine = Engine { [midi, preview, activity, trace] route, bytes in
         let sent = route.endpoint == PreviewSynth.endpoint
             ? preview.send(bytes) : midi.send(route, bytes)
+        trace.record(route, bytes, success: sent)
         if sent { activity.observe(route, bytes, at: ProcessInfo.processInfo.systemUptime) }
         return sent
     }
+    private(set) var playbackID = UUID()
     @Published var running = false
     @Published var fault = false
     @Published var message = "Enable a track and choose its output."
@@ -149,6 +159,7 @@ final class Session: ObservableObject {
         tracks[index].enabled = true
         tracks[index].destination = PreviewSynth.endpoint
         tracks[index].internalSettings.sound = sound
+        tracks[index].profile = .software
         tracks[index].density = 1
         tracks[index].division = 4
         tracks[index].ring = Ring(steps: 16, hits: sound == .kick ? 4 : sound == .snare ? 2 : 8,
@@ -157,6 +168,25 @@ final class Session: ObservableObject {
         if sound == .hat || sound == .shaker { tracks[index].internalSettings.tone = 0.95 }
         if sound == .snare { tracks[index].internalSettings.tone = 0.8 }
         message = "Added \(sound.rawValue). Press Play to hear the internal instrument."
+    }
+
+    func addHarmonyDemo() {
+        guard !running, !fault, tracks.count <= Self.maximumTracks - 3 else { return }
+        root = 4; scale = .minor; harmony = HarmonySettings(); harmony.enabled = true
+        addInternal(.pad)
+        let pad = tracks.count - 1
+        tracks[pad].harmonyRole = .chords; tracks[pad].ring.hits = 1; tracks[pad].gate = 0.95
+        tracks[pad].high = 76; tracks[pad].internalSettings.level = 0.35
+        masterTrack = tracks[pad].id
+        addInternal(.bass)
+        let bass = tracks.count - 1
+        tracks[bass].harmonyRole = .roots; tracks[bass].low = 36; tracks[bass].high = 55
+        tracks[bass].ring.hits = 4
+        addInternal(.chipLead)
+        let arp = tracks.count - 1
+        tracks[arp].harmonyRole = .arpeggio; tracks[arp].low = 60; tracks[arp].high = 84
+        tracks[arp].internalSettings.level = 0.2
+        message = "Added chord pad, root bass and chip arpeggio. Press Play."
     }
 
     func addDrumKit() {
@@ -181,7 +211,7 @@ final class Session: ObservableObject {
         message = tracks.isEmpty ? "Add a synth to start a new setup." : "Synth removed."
     }
 
-    func changeVibe(_ id: UUID, cc: UInt8, value: Int) {
+    func changeVibe(_ id: UUID, cc: UInt8, value: Int, fromAutomation: Bool = false) {
         guard !fault, let index = tracks.firstIndex(where: { $0.id == id }) else { return }
         let track = tracks[index]
         guard !track.usesPreview, outputs.contains(where: { $0.id == track.destination }),
@@ -190,6 +220,16 @@ final class Session: ObservableObject {
         guard !tracks.contains(where: { $0.id != id && $0.route == track.route }) else {
             message = "Vibes needs a unique output/channel pair for this synth."
             return
+        }
+        if !fromAutomation {
+            for wave in motions.indices {
+                for target in motions[wave].targets.indices where motions[wave].targets[target].trackID == id
+                    && motions[wave].targets[target].kind == .vibe && motions[wave].targets[target].cc == cc
+                    && motions[wave].targets[target].enabled {
+                    motions[wave].targets[target].enabled = false
+                    message = "Manual override paused this Vibes destination; re-arm it in waves."
+                }
+            }
         }
         guard track.vibeValues[cc] != value else { return }
         for bytes in messages {
@@ -228,7 +268,7 @@ final class Session: ObservableObject {
     func save() {
         capture = Snapshot(tracks: tracks, bpm: bpm, root: root, scale: scale, seed: seed,
                            chaos: chaos, motions: motions, diceSides: diceSides, rollScope: rollScope,
-                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony)
+                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony, decision: decision)
         message = "Captured settings and random seeds."
     }
 
@@ -253,6 +293,7 @@ final class Session: ObservableObject {
         masterTrack = capture.masterTrack
         turnEvents = capture.turnEvents
         harmony = capture.harmony
+        decision = capture.decision
         lastHarmonySettings = nil
         if wasRunning { play(tracks, bpm: bpm, root: root, scale: scale) }
         else { message = "Capture restored. Press Play to replay from the beginning." }
@@ -295,7 +336,7 @@ final class Session: ObservableObject {
                                 interval: 60 / bpm / Double(track.division), next: start,
                                 ring: track.euclidean ? track.ring : nil,
                                 random: PhraseRandom(state: UInt64(clamping: seed) &+ UInt64(track.previewChannel)),
-                                pitchRandom: PhraseRandom(state: track.pitchSeed), noise: track.noise, chaos: chaos))
+                                pitchRandom: PhraseRandom(state: track.pitchSeed), noise: track.noise, chaos: chaos, decisionRandom: PhraseRandom(state: track.pitchSeed ^ 0x4348414E4345), muted: track.muted))
         }
         if voices.contains(where: { $0.route.endpoint == PreviewSynth.endpoint }), !preview.start() {
             message = "Preview audio could not start. Check the Mac's sound output."
@@ -307,7 +348,9 @@ final class Session: ObservableObject {
             return
         }
         lastHarmonySettings = nil
+        engine.installChance(decision, routes: Set(self.tracks.filter(\.useChance).map(\.route)))
         applyHarmony()
+        playbackID = UUID()
         transportStart = start
         nextMotion = start
         elapsed = 0
@@ -404,7 +447,7 @@ final class Session: ObservableObject {
                 ? HarmonyRole.independent : track.harmonyRole
             configs[track.route] = HarmonyVoiceConfig(role: role, bias: track.chordBias,
                 low: track.low, high: max(track.low, track.high),
-                maximumNotes: track.usesPreview || track.profile == .matriarch ? 4 : 1)
+                maximumNotes: track.usesPreview || track.profile == .matriarch || track.profile == .software ? 4 : 1)
         }
         guard lastHarmonySettings != harmony || lastHarmonyRoot != root || lastHarmonyScale != scale || lastHarmonyConfigs != configs else { return }
         do {
@@ -444,6 +487,10 @@ final class Session: ObservableObject {
                 case .chaos: chaos = event.amount
                 case .scale: scale = event.scale
                 case .advanceChord: advanceHarmony()
+                case .rollScale:
+                    let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
+                    scale = event.dieScales[face]
+                    rollResult = "turn \(turn): d\(event.diceSides) = \(face + 1) → \(scale.label)"
                 case .rollDice:
                     let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
                     roll(wheel: false, sides: event.diceSides, suppliedOutcome: face)
@@ -505,6 +552,7 @@ final class Session: ObservableObject {
     func updateMotion(at seconds: Double) {
         guard running, !fault else { return }
         applyHarmony()
+        engine.installChance(decision, routes: Set(tracks.filter(\.useChance).map(\.route)))
         engine.setClock(bpm: bpm, turnLength: masterLength, at: ProcessInfo.processInfo.systemUptime)
         for track in tracks where track.enabled {
             let pool = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
@@ -514,7 +562,7 @@ final class Session: ObservableObject {
                                      ring: track.euclidean ? track.ring : nil,
                                      now: ProcessInfo.processInfo.systemUptime)
             }
-            engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos)
+            engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos, muted: track.muted)
         }
         var sounds = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.internalSettings) })
         var controls: [(UUID, UInt8, Int, Int)] = []
@@ -523,7 +571,7 @@ final class Session: ObservableObject {
             let value = runtime.sample(wave, elapsed: seconds, bpm: bpm)
             motionRuntime[wave.id] = runtime
             motionValues[wave.id] = value
-            for target in wave.targets {
+            for target in wave.targets where target.enabled {
                 guard let track = tracks.first(where: { $0.id == target.trackID && $0.enabled }) else { continue }
                 let mapped = target.map(value)
                 if target.kind == .vibe {
@@ -543,6 +591,7 @@ final class Session: ObservableObject {
                         case .release: sounds[track.id]?.release = mapped
                         case .level: sounds[track.id]?.level = mapped
                         case .noise: sounds[track.id]?.noiseMix = mapped
+                        case .duty: sounds[track.id]?.duty = mapped
                         default: break
                         }
                     }
@@ -562,7 +611,7 @@ final class Session: ObservableObject {
             for offset in 0..<controls.count {
                 let control = controls[(start + offset) % controls.count]
                 if budget < control.3 { break }
-                changeVibe(control.0, cc: control.1, value: control.2)
+                changeVibe(control.0, cc: control.1, value: control.2, fromAutomation: true)
                 budget -= control.3
                 controlCursor = (start + offset + 1) % controls.count
                 if !running { return }
@@ -613,13 +662,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct Player: View {
+    @AppState private var showConfiguration = false
+    @AppState private var perform = false
     @ObservedObject var session: Session
     private let roots = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("SYNTHPLAYR").font(.system(size: 34, weight: .heavy, design: .monospaced))
-            Text("generative USB MIDI   /   0.6").font(.caption.monospaced()).foregroundColor(.secondary)
+            HStack {
+                Text("SYNTHPLAYR").font(.system(size: 34, weight: .heavy, design: .monospaced))
+                Spacer()
+                Toggle("configuration", isOn: $showConfiguration).toggleStyle(.button)
+                Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
+                    .pickerStyle(.segmented).frame(width: 170)
+            }
+            Text("generative USB MIDI   /   0.7").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -627,15 +684,23 @@ struct Player: View {
                 }
             }.disabled(session.fault)
             compositionControls
+            HStack(alignment: .top, spacing: 12) {
             ScrollView {
                 VStack(spacing: 18) {
-                    SoundNoisePanel(session: session)
-                    HarmonyPanel(session: session, display: session.display)
+                    if perform { PerformanceGlobals(session: session) }
+                    else { SoundNoisePanel(session: session) }
+                    if !perform {
+                        ChancePanel(session: session)
+                        HarmonyPanel(session: session, display: session.display)
+                    }
                     TurnSequencer(session: session, display: session.display)
-                    TurnsPanel(session: session, display: session.display)
+                    if !perform { TurnsPanel(session: session, display: session.display) }
                     MotionPanel(session: session)
                     ForEach($session.tracks) { $track in
                         let id = track.id
+                        if perform {
+                            PerformanceTrack(track: $track, session: session)
+                        } else {
                         TrackStrip(track: $track, outputs: session.outputs,
                                    running: session.running, activity: session.activity, fault: session.fault,
                                    display: session.display,
@@ -651,6 +716,7 @@ struct Player: View {
                                    },
                                    remove: { session.removeTrack(id) },
                                    changeVibe: { cc, value in session.changeVibe(id, cc: cc, value: value) })
+                        }
                     }
                     HStack {
                     Button("＋ Internal synth") { session.addInternal(.keys) }
@@ -669,6 +735,7 @@ struct Player: View {
                 .padding(.vertical, 8)
             }
             .frame(minHeight: 340, maxHeight: .infinity)
+            }
             TransportBar(session: session)
         }
         .padding(22)
@@ -676,6 +743,13 @@ struct Player: View {
         .background {
             ReactiveBackground(tracks: session.tracks, running: session.running, activity: session.activity)
                 .ignoresSafeArea()
+        }
+        .overlay(alignment: .leading) {
+            if showConfiguration {
+                ConfigurationSidebar(session: session)
+                    .padding(.top, 185).padding(.bottom, 75).padding(.leading, 22)
+                    .shadow(color: .black.opacity(0.8), radius: 16, x: 8)
+            }
         }
         .preferredColorScheme(.dark)
         .onAppear(perform: refresh)

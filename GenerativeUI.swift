@@ -9,6 +9,8 @@ struct SoundNoisePanel: View {
             HStack {
                 Text("sound & noise").font(.headline.monospaced())
                 Spacer()
+                Button("harmony demo", action: session.addHarmonyDemo)
+                    .disabled(session.running || session.tracks.count > Session.maximumTracks - 3)
                 Button("＋ Internal synth") { session.addInternal(.keys) }
                     .disabled(session.running || session.tracks.count >= Session.maximumTracks)
                 Button("＋ Drum kit", action: session.addDrumKit)
@@ -281,11 +283,12 @@ struct MotionTargetEditor: View {
     var track: Track? { tracks.first { $0.id == target.trackID } }
     var body: some View {
         HStack(spacing: 10) {
+            Toggle("armed", isOn: $target.enabled).labelsHidden().help("arm or pause this destination")
             Picker("Synth", selection: Binding(get: { target.trackID }, set: { id in
                 target.trackID = id
                 if let track = tracks.first(where: { $0.id == id }) {
                     target.profile = track.profile
-                    target.cc = track.profile.vibeParameters.first!.cc
+                    target.cc = track.profile.vibeParameters.first?.cc ?? 0
                 }
             })) {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
@@ -294,7 +297,7 @@ struct MotionTargetEditor: View {
             }.frame(width: 180).disabled(running)
             Picker("Target", selection: Binding(get: { target.kind }, set: { kind in
                 target.kind = kind
-                if let track { target.profile = track.profile; target.cc = track.profile.vibeParameters.first!.cc }
+                if let track { target.profile = track.profile; target.cc = track.profile.vibeParameters.first?.cc ?? 0 }
             })) {
                 ForEach(MotionTargetKind.allCases) { Text($0.rawValue).tag($0) }
             }.frame(width: 170).disabled(running)
@@ -336,6 +339,7 @@ struct InternalPanel: View {
                     knob("Decay", $track.internalSettings.decay)
                     knob("Release", $track.internalSettings.release)
                     knob("Noise mix", $track.internalSettings.noiseMix)
+                    if track.internalSettings.sound == .chipLead { knob("Pulse width", $track.internalSettings.duty) }
                 }
                 Text(track.internalSettings.sound.percussion
                      ? "One-shot percussion. Attack is fixed; Decay shapes the hit. Noise mix adds texture. Use separate tracks for overlapping drums."
@@ -382,7 +386,7 @@ struct TurnsPanel: View {
                         Picker("action", selection: $event.action) {
                             ForEach(TurnAction.allCases) { Text($0.rawValue).tag($0) }
                         }.frame(width: 185)
-                        if event.action == .rollDice { DiceSelector(sides: $event.diceSides) }
+                        if event.action == .rollDice || event.action == .rollScale { DiceSelector(sides: $event.diceSides) }
                         if [.rotate, .motif, .density].contains(event.action) {
                             Picker("target", selection: $event.target) {
                                 Text("all unlocked").tag(Optional<UUID>.none)
@@ -401,6 +405,15 @@ struct TurnsPanel: View {
                         VStack { Text("chance \(Int(event.probability * 100))%"); Slider(value: $event.probability, in: 0...1) }.frame(width: 110)
                         Button("−") { session.turnEvents.removeAll { $0.id == event.id } }.accessibilityLabel("remove turn event")
                     }.font(.caption)
+                    if event.action == .rollScale {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 6) {
+                            ForEach(0..<event.diceSides, id: \.self) { face in
+                                Picker("face \(face + 1)", selection: $event.dieScales[face]) {
+                                    ForEach(Scale.allCases) { Text($0.label).tag($0) }
+                                }.font(.caption)
+                            }
+                        }.padding(.bottom, 8)
+                    }
                 }
                 Button("＋ turn event") { session.turnEvents.append(TurnEvent()) }.disabled(session.turnEvents.count >= 32)
                 Text("one turn = one master-ring rotation · events run top to bottom; later conflicting values win · changes affect upcoming notes")

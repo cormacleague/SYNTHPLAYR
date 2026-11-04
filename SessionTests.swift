@@ -5,6 +5,7 @@ import Foundation
         GenerativeChecks.run()
         StabilityChecks.run()
         try! HarmonyChecks.run()
+        try! ChanceChecks.run()
         let session = Session()
         precondition(session.tracks.count == 1)
         session.addTrack()

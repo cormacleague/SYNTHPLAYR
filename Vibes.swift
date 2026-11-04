@@ -35,6 +35,7 @@ extension Profile {
     // Source references and MIDI receive requirements are in MIDI-PROFILES.md.
     var vibeParameters: [VibeParameter] {
         switch self {
+        case .software: return []
         case .matriarch:
             return [
                 .init(label: "Mod wheel", group: "Modulation", cc: 1, lsb: 33),
@@ -101,6 +102,7 @@ extension Profile {
 
     var vibeHint: String {
         switch self {
+        case .software: "Generic MIDI notes and velocity; hardware CCs require a documented profile."
         case .matriarch: "Noise cutoff affects the noise source. Main filter cutoff, resonance, delay mix and feedback use the hardware controls."
         case .sirin: "Mod wheel scales both LFO amounts. Envelope decay also controls release when Release is on."
         case .phase8: "Enable MIDI CC RX on Phase8. Envelope controls address the eight resonator slots."

@@ -104,7 +104,7 @@ struct TurnSequencer: View {
                         VStack(spacing: 5) {
                             Text("\(turn)").font(.caption.monospaced().bold())
                             Text(chord(turn)).font(.system(size: 10, design: .monospaced)).lineLimit(1)
-                            if let die = events.first(where: { $0.action == .rollDice }) {
+                            if let die = events.first(where: { $0.action == .rollDice || $0.action == .rollScale }) {
                                 DiceIcon(sides: die.diceSides).frame(width: 28,height: 28)
                             } else {
                                 Image(systemName: events.isEmpty ? "minus" : "sparkles").frame(height: 28)
@@ -123,10 +123,14 @@ struct TurnSequencer: View {
                     Text("at end of turn \(turn)").font(.caption.bold())
                     if events.isEmpty { Text("no scheduled events").font(.caption).foregroundColor(.secondary) }
                     ForEach(events) { event in
-                        Text("\(event.action.rawValue)\(event.action == .rollDice ? " d\(event.diceSides)" : "") · \(Int(event.probability * 100))%")
+                        Text("\(event.action.rawValue)\([.rollDice,.rollScale].contains(event.action) ? " d\(event.diceSides)" : "") · \(Int(event.probability * 100))%")
                             .font(.caption).padding(4).background(Color.white.opacity(0.06)).cornerRadius(4)
                     }
                     Spacer()
+                    Button("＋ d6 here") {
+                        session.turnEvents.append(TurnEvent(every: 16, offset: turn, action: .rollDice))
+                    }.disabled(turn > 127 || session.turnEvents.count >= 32 || session.fault)
+                        .help("schedule a d6 at this turn, repeating every 16 turns; edit it in turns below")
                 }
             }
             Text("boxes show turns; markers fire at each turn’s end. Chords show the planned progression at turn start; live rolls/edits may change it.")
@@ -137,5 +141,56 @@ struct TurnSequencer: View {
         guard session.harmony.enabled, !session.harmony.steps.isEmpty else { return "" }
         let units = session.harmony.unit == .turns ? Double(turn - 1) : Double(turn - 1) * session.masterLength
         return session.harmony.steps[session.harmony.index(at: units)].symbol
+    }
+}
+
+struct ChancePanel: View {
+    @ObservedObject var session: Session
+    @HarmonyState private var expanded = false
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Toggle("enable note decisions", isOn: $session.decision.enabled)
+                    Toggle("coin → action / die", isOn: $session.decision.coin)
+                    DiceSelector(sides: $session.decision.sides)
+                    Text("enable ‘use coin / dice chain’ on each participating track").font(.caption).foregroundColor(.secondary)
+                }
+                if session.decision.coin {
+                    HStack {
+                        ZStack {
+                            Circle().fill(LinearGradient(colors:[.yellow.opacity(0.7),.orange.opacity(0.35)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                            Text("H").font(.title2.monospaced().bold())
+                        }.frame(width:40,height:40)
+                        VStack(alignment:.leading) {
+                            Text("heads \(Int(session.decision.headsProbability * 100))% / tails \(100 - Int(session.decision.headsProbability * 100))%").font(.caption)
+                            Slider(value:$session.decision.headsProbability,in:0...1).accessibilityLabel("heads probability")
+                        }.frame(maxWidth:250)
+                        Picker("heads",selection:$session.decision.heads) { ForEach(DecisionAction.allCases.filter { $0 != .degree }) { Text($0.rawValue).tag($0) } }
+                        Picker("tails",selection:$session.decision.tails) { ForEach(DecisionAction.allCases.filter { $0 != .degree }) { Text($0.rawValue).tag($0) } }
+                    }
+                }
+                Text("die face mappings · every face selects an explicit action").font(.caption)
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:4),spacing:8) {
+                    ForEach(0..<session.decision.sides,id:\.self) { face in
+                        VStack(alignment:.leading,spacing:4) {
+                            HStack {
+                                Text("\(face + 1)").font(.caption.monospaced().bold()).foregroundColor(.mint)
+                                Picker("face \(face + 1)",selection:$session.decision.faces[face]) {
+                                    ForEach(DecisionAction.faces) { Text($0.rawValue).tag($0) }
+                                }.labelsHidden()
+                            }
+                            if session.decision.faces[face] == .degree {
+                                Stepper("degree \(session.decision.degrees[face] + 1)",value:$session.decision.degrees[face],in:0...127).font(.caption)
+                            }
+                        }.padding(6).background(Color.white.opacity(0.04)).cornerRadius(6)
+                    }
+                }
+                Text("rest releases; sustain holds without retriggering. Decisions are prepared one step ahead so sustain can bridge the gate. Pitch actions use the track’s allowed pool; mapped degrees beyond it clamp to its highest note. Chord tracks honor rest/sustain and keep their voicing for other actions.")
+                    .font(.caption).foregroundColor(.secondary)
+            }.padding(.top,10)
+        } label: { Text("note chance · coin → die → musical action").font(.headline.monospaced()) }
+            .padding(12).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
+            .disabled(session.fault)
     }
 }

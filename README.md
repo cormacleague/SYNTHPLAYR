@@ -2,7 +2,7 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.6
+## Current milestone: 0.7
 
 - One initial synth; add/remove up to 16 independently routed tracks.
 - Moog Matriarch, Moog Sirin and Korg Phase8 hardware profiles, documented Vibes controls and MIDI cleanup.
@@ -13,7 +13,11 @@ A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhyt
 - Internal keys, bass, pluck, pad, kick, snare, hats, clap, shaker, tom and filtered noise.
 - A dedicated note-scheduling queue, with live tempo, scale, pitch-range, density, gate, ring and internal-instrument changes. Musical changes affect upcoming notes without resetting the sequence.
 - Master-ring turns and ordered probabilistic turn events for motif, rhythm rotation, hit chance, scale, randomness and wave phase.
-- In-memory Capture/Return includes Waves and turns. It does not yet save projects to disk.
+- Harmony/progression editor with chord symbols, Roman numerals, inversions, voice leading and four-note scheduling.
+- Visual turn sequencer with chord labels, dice markers, direct event insertion and per-face scale rolls.
+- Weighted coin → die → musical-action chains, explicit face mappings, sustain/rest and per-track Wave control.
+- Versioned JSON session saving/loading, safe hardware output matching, plus in-memory Capture/Return.
+- Generic software MIDI profile, four-voice internal sounds, chip pulse/triangle/digital pluck, edit/perform layouts and configuration/MIDI diagnostics drawer.
 
 ## Build and run
 
@@ -35,13 +39,13 @@ Shader validation needs a Metal-capable session. The test prints SKIP when no de
 
 ## Quick start without hardware
 
-Click **+ internal synth**, **+ drum kit**, then **Play**. Internal outputs use independent voices. A track is monophonic; separate drum tracks allow overlapping percussion. Select an internal instrument in the right-hand sound panel and adjust brightness, envelope, level, and noise mix.
+Click **harmony demo**, optionally **+ drum kit**, then **Play**. Internal tracks support up to four voices; separate drum tracks provide independent rhythms and controls. Select an internal instrument in the right-hand sound panel and adjust brightness, envelope, level, and noise mix.
 
 ## Hardware setup
 
 Connect USB MIDI, refresh outputs, choose a profile/output/channel, and enable the track. Each enabled track needs a unique output/channel. Enable MIDI CC reception on your instrument for Vibes. Connect the synth's own audio to your monitoring system. Phase8 addresses physical resonator slots; selecting a scale does not retune them.
 
-See [hardware profiles and sources](MIDI-PROFILES.md), [the Waves, randomness and internal sound guide](VERSION-0.5.md), and [0.6 milestone notes and limits](VERSION-0.6.md).
+See [hardware profiles and sources](MIDI-PROFILES.md), [the Waves, randomness and internal sound guide](VERSION-0.5.md), and [0.7 guide and limits](VERSION-0.7.md).
 
 ## Repository and history
 
@@ -49,6 +53,6 @@ Development lives in [cormacleague/SYNTHPLAYR](https://github.com/cormacleague/S
 
 ## Known limits / next milestones
 
-Routing, hardware profile/channel changes and track additions still require stopping. Waves and turn-event application use a 20 Hz control loop; note scheduling runs independently, but this is not sample-accurate DAW automation. Turn catch-up after a long sleep is bounded. Internal audio is a lightweight monophonic-per-track synth, not an emulation of the hardware.
+Routing, hardware profile/channel changes and track additions still require stopping. Waves and turn-event application use a 20 Hz control loop; note scheduling runs independently, but this is not sample-accurate DAW automation. Turn catch-up after a long sleep is bounded. Internal audio is lightweight four-voice-per-track synthesis, not an emulation of the hardware.
 
-Harmony/chord progressions, Matriarch four-note scheduling, coin routers, custom per-face chance mappings, full chance chains, chiptune presets, disk sessions, a configuration sidebar and edit/perform layouts are not implemented yet. Existing dice actions use the eight-entry motif palette; the new die graphics do not imply the planned general chance-chain engine is complete.
+Theory-weighted progression generation, harmonic tension, microtonal output, Phase8 tuning-aware harmony, independent local turns and deeper nested chance graphs remain future work. Per-note face mappings are separate from the legacy global Roll/Spin palette behavior. See [0.7 notes](VERSION-0.7.md) for precise behavior and limitations.

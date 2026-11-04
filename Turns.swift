@@ -43,7 +43,7 @@ struct MusicalClock {
 enum TurnAction: String, CaseIterable, Identifiable, Codable {
     case rotate = "rotate rhythm", motif = "roll motif", density = "set hit chance"
     case chaos = "set randomness", scale = "select scale", wavePhase = "shift wave phase"
-    case advanceChord = "advance chord", rollDice = "roll dice"
+    case advanceChord = "advance chord", rollDice = "roll dice", rollScale = "roll scale"
     var id: Self { self }
 }
 
@@ -58,6 +58,7 @@ struct TurnEvent: Identifiable, Codable {
     var probability = 1.0
     var scale = Scale.minor
     var diceSides = 6
+    var dieScales = Array(Scale.allCases.prefix(6)) + Array(repeating: Scale.minor, count: 14)
     func due(_ turn: Int) -> Bool {
         turn > 0 && every > 0 && turn >= offset && (turn - offset) % every == 0
     }

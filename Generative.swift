@@ -77,13 +77,16 @@ enum MotionShape: String, CaseIterable, Identifiable, Codable {
 enum MotionTargetKind: String, CaseIterable, Identifiable, Codable {
     case vibe = "Vibes control", density = "Hit chance", gate = "Gate", pitch = "Pitch position"
     case chaos = "Randomness", velocity = "Velocity"
+    case coinBias = "Heads probability", chordBias = "Chord-tone probability"
     case tone = "Internal brightness", attack = "Internal attack", decay = "Internal decay"
     case release = "Internal release", level = "Internal level", noise = "Internal noise mix"
+    case duty = "Internal pulse width"
     var id: Self { self }
 }
 
 struct MotionTarget: Identifiable, Codable {
     var id = UUID()
+    var enabled = true
     var trackID: UUID
     var kind = MotionTargetKind.density
     var cc: UInt8 = 1

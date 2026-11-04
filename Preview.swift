@@ -3,6 +3,7 @@ import os
 
 enum InternalSound: String, CaseIterable, Identifiable, Codable {
     case profile = "Profile preview", keys = "Soft keys", bass = "Warm bass", pluck = "Pluck", pad = "Soft pad"
+    case chipLead = "Chip pulse", chipBass = "Chip triangle", chipPluck = "Digital pluck"
     case kick = "Kick", snare = "Noise snare", hat = "Closed hat", openHat = "Open hat"
     case clap = "Noise clap", shaker = "Noise shaker", tom = "Tom", noise = "Filtered noise"
     var id: Self { self }
@@ -17,11 +18,12 @@ struct InternalSettings: Codable {
     var release = 0.2
     var level = 0.55
     var noiseMix = 0.5
+    var duty = 0.5
 }
 
 /// A small sound for each track profile. It previews notes and rhythm, not the hardware's tone.
 struct PreviewPatch {
-    enum Wave { case saw, square, bell, sine, pad, kick, snare, hat, clap, shaker, tom, noise }
+    enum Wave { case saw, square, bell, sine, triangle, digital, pad, kick, snare, hat, clap, shaker, tom, noise }
     var wave: Wave
     var attack: Double // Seconds to full level.
     var decay: Double // Seconds to fall 60 dB toward `sustain`.
@@ -30,11 +32,12 @@ struct PreviewPatch {
     var cutoff: Double // Hz.
     var level: Double
     var noiseMix = 0.5
+    var duty = 0.5
     var percussion: Bool { [.kick, .snare, .hat, .clap, .shaker, .tom].contains(wave) }
 
     static func forProfile(_ profile: Profile) -> PreviewPatch {
         switch profile {
-        case .matriarch:
+        case .matriarch, .software:
             PreviewPatch(wave: .saw, attack: 0.006, decay: 0.5, sustain: 0.55, release: 0.25,
                          cutoff: 2400, level: 0.22)
         case .sirin:
@@ -50,6 +53,9 @@ struct PreviewPatch {
         let wave: Wave
         switch settings.sound {
         case .profile, .pluck: wave = .bell
+        case .chipLead: wave = .square
+        case .chipBass: wave = .triangle
+        case .chipPluck: wave = .digital
         case .keys: wave = .sine
         case .bass: wave = .square
         case .pad: wave = .pad
@@ -65,10 +71,10 @@ struct PreviewPatch {
         let decay = settings.sound == .hat ? 0.04 + settings.decay * 0.25
             : settings.sound == .openHat ? 0.3 + settings.decay * 2 : 0.1 + settings.decay * 2
         return PreviewPatch(wave: wave, attack: drum ? 0.001 : 0.002 + settings.attack * 1.2,
-                            decay: decay, sustain: drum || settings.sound == .pluck ? 0 : 0.55,
+                            decay: decay, sustain: drum || settings.sound == .pluck || settings.sound == .chipPluck ? 0 : 0.55,
                             release: drum ? 0.1 : 0.03 + settings.release * 1.8,
                             cutoff: 100 * pow(160, settings.tone), level: settings.level * 0.4,
-                            noiseMix: settings.noiseMix)
+                            noiseMix: settings.noiseMix, duty: settings.sound == .chipLead ? 0.1 + settings.duty * 0.8 : 0.5)
     }
 
 }
@@ -111,6 +117,7 @@ private struct SynthVoice {
     private var noiseState: UInt64 = 42
     private var previousNoise = 0.0
     private var noiseMix = 0.5
+    private var duty = 0.5
     private var targetGain = 0.0
     private var targetFilter = 1.0
 
@@ -135,6 +142,7 @@ private struct SynthVoice {
         gain = patch.level * control.velocity
         targetGain = gain
         noiseMix = patch.noiseMix
+        duty = patch.duty
         sustain = patch.sustain
         attackStep = 1 / (patch.attack * sampleRate)
         decayMultiplier = Self.multiplier(patch.decay, sampleRate)
@@ -148,6 +156,7 @@ private struct SynthVoice {
         targetGain = control.patch.level * control.velocity
         targetFilter = 1 - exp(-2 * .pi * min(control.patch.cutoff, sampleRate * 0.45) / sampleRate)
         noiseMix = control.patch.noiseMix
+        duty = control.patch.duty
         decayMultiplier = Self.multiplier(control.patch.decay, sampleRate)
         releaseMultiplier = Self.multiplier(control.patch.release, sampleRate)
     }
@@ -183,6 +192,8 @@ private struct SynthVoice {
         age += 1 / sampleRate
         let sample: Double
         switch wave {
+        case .triangle: sample = 1 - 4 * abs(phase - 0.5)
+        case .digital: sample = (sin(2 * .pi * phase) * 15).rounded() / 15
         case .sine:
             sample = sin(2 * .pi * phase) + 0.15 * sin(4 * .pi * phase)
         case .pad:
@@ -205,8 +216,8 @@ private struct SynthVoice {
         case .saw:
             sample = 2 * phase - 1 - blep(phase)
         case .square:
-            let half = (phase + 0.5).truncatingRemainder(dividingBy: 1)
-            sample = (phase < 0.5 ? 1 : -1) + blep(phase) - blep(half)
+            let half = (phase + 1 - duty).truncatingRemainder(dividingBy: 1)
+            sample = (phase < duty ? 1 : -1) + blep(phase) - blep(half)
         case .bell:
             // An inharmonic partial is what makes a sine sound struck rather than held.
             sample = sin(2 * .pi * phase) + 0.25 * sin(2 * .pi * partialPhase)

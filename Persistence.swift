@@ -32,26 +32,30 @@ struct SessionDocument: Codable {
             try check(n.motif.count == 8 && n.motif.allSatisfy { (0...15).contains($0) }, "motif")
             try check(n.weights.count == 8 && n.weights.allSatisfy { $0.isFinite && (0...10).contains($0) }, "weights")
             let a=t.internalSettings
-            try check(normalized([a.tone,a.attack,a.decay,a.release,a.level,a.noiseMix]), "internal sound")
+            try check(normalized([a.tone,a.attack,a.decay,a.release,a.level,a.noiseMix,a.duty]), "internal sound")
         }
         let ids=Set(s.tracks.map(\.id))
+        try check(hardwareBindings.count <= 16 && Set(hardwareBindings.map(\.trackID)).count == hardwareBindings.count && hardwareBindings.allSatisfy { ids.contains($0.trackID) }, "hardware bindings")
         try check(s.masterTrack.map { ids.contains($0) } ?? true, "master track")
         try check(s.rollSource.map { ids.contains($0) } ?? true, "roll source")
         try check(s.motions.count <= 8 && Set(s.motions.map(\.id)).count == s.motions.count, "waves")
         for w in s.motions {
             try check(w.beats.isFinite && (0.25...64).contains(w.beats) && w.hz.isFinite && (0.01...4).contains(w.hz), "wave rate")
-            try check(normalized([w.phase,w.slope,w.smoothing]) && w.targets.count <= 4, "wave settings")
+            try check(normalized([w.phase,w.slope,w.smoothing]) && w.targets.count <= 4 && Set(w.targets.map(\.id)).count == w.targets.count, "wave settings")
             try check(w.trigger.map { ids.contains($0) } ?? true, "wave trigger")
             for t in w.targets {
                 try check(ids.contains(t.trackID) && t.cc < 128 && normalized([t.minimum,t.maximum,t.depth]), "wave destination")
             }
         }
-        try check(s.turnEvents.count <= 32, "turn events")
+        try check(s.turnEvents.count <= 32 && Set(s.turnEvents.map(\.id)).count == s.turnEvents.count, "turn events")
         for e in s.turnEvents {
             try check((1...128).contains(e.every) && (0...127).contains(e.offset) && normalized([e.amount,e.probability]), "turn event")
-            try check([4,6,8,10,12,20].contains(e.diceSides), "turn die")
+            try check([4,6,8,10,12,20].contains(e.diceSides) && e.dieScales.count == 20, "turn die")
             try check(e.target.map { ids.contains($0) } ?? true, "turn target")
         }
+        let d=s.decision
+        try check(normalized([d.headsProbability]) && [4,6,8,10,12,20].contains(d.sides), "coin/die")
+        try check(d.faces.count == 20 && !d.faces.contains(.die) && d.degrees.count == 20 && d.degrees.allSatisfy { (0...127).contains($0) }, "die mappings")
         let h=s.harmony
         try check((1...32).contains(h.steps.count) && (0..<h.steps.count).contains(h.cursor), "progression")
         try check((-12...12).contains(h.transpose) && h.anchor.isFinite && (0...1e12).contains(h.anchor), "harmony position")
@@ -85,7 +89,7 @@ extension Session {
         h.cursor = min(h.cursor,max(0,h.steps.count - 1)); h.anchor = 0
         let snapshot = Snapshot(tracks: savedTracks, bpm: bpm, root: root, scale: scale, seed: seed, chaos: chaos,
             motions: motions, diceSides: diceSides, rollScope: rollScope, rollSource: rollSource, rollOnHit: rollOnHit,
-            masterTrack: masterTrack, turnEvents: turnEvents, harmony: h)
+            masterTrack: masterTrack, turnEvents: turnEvents, harmony: h, decision: decision)
         let document = SessionDocument(snapshot: snapshot, hardwareBindings: bindings)
         try document.validate()
         return document
@@ -107,7 +111,7 @@ extension Session {
         let s=document.snapshot
         capture = Snapshot(tracks: loaded, bpm: s.bpm, root: s.root, scale: s.scale, seed: s.seed, chaos: s.chaos,
             motions: s.motions, diceSides: s.diceSides, rollScope: s.rollScope, rollSource: s.rollSource,
-            rollOnHit: s.rollOnHit, masterTrack: s.masterTrack, turnEvents: s.turnEvents, harmony: s.harmony)
+            rollOnHit: s.rollOnHit, masterTrack: s.masterTrack, turnEvents: s.turnEvents, harmony: s.harmony, decision: s.decision)
         restore()
         outputs = available
         message = missing == 0 ? "Session loaded. Press Play when ready." : "Session loaded; \(missing) hardware track(s) need output selection."
@@ -127,7 +131,11 @@ extension Session {
     func openSessionFile() {
         let panel=NSOpenPanel(); panel.allowedContentTypes=[.json]; panel.allowsMultipleSelection=false
         guard panel.runModal() == .OK, let url=panel.url else { return }
-        do { try loadDocument(SessionDocument.decode(Data(contentsOf: url)), outputs: midi.destinations()) }
+        do {
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= 2_000_000 else { throw HarmonyError.file("Session exceeds the 2 MB limit.") }
+            try loadDocument(SessionDocument.decode(Data(contentsOf: url)), outputs: midi.destinations())
+        }
         catch { message=error.localizedDescription }
     }
 }

@@ -23,7 +23,7 @@ struct Knob: View {
     var body: some View {
         VStack(spacing: 5) {
             dial
-            Text(label.uppercased()).font(Theme.labelFont).foregroundColor(Theme.engraving)
+            Text(label.lowercased()).font(Theme.labelFont).foregroundColor(Theme.engraving)
             Text(displayText ?? percent).font(Theme.labelFont.monospacedDigit()).foregroundColor(.white)
         }
         .opacity(isEnabled ? 1 : 0.55)
@@ -288,6 +288,9 @@ struct TrackStrip: View {
                 panel.frame(maxWidth: .infinity)
                 if track.usesPreview {
                     InternalPanel(track: $track, running: running).disabled(fault)
+                } else if track.profile == .software {
+                    Text("generic MIDI output · notes and velocity\nchoose a virtual MIDI port or DAW destination")
+                        .font(.caption).foregroundColor(.secondary).padding(14).frame(width: 290)
                 } else {
                 VibesPanel(track: $track, available: !fault && !track.usesPreview
                            && outputs.contains(where: { $0.id == track.destination }), change: changeVibe)
@@ -387,7 +390,7 @@ struct TrackStrip: View {
             }
             HStack {
                 Picker("harmony", selection: $track.harmonyRole) {
-                    ForEach(HarmonyRole.allCases.filter { $0 != .chords || track.usesPreview || track.profile == .matriarch }) {
+                    ForEach(HarmonyRole.allCases.filter { $0 != .chords || track.usesPreview || track.profile == .matriarch || track.profile == .software }) {
                         Text($0.rawValue).tag($0)
                     }
                 }.frame(width: 230)
@@ -395,11 +398,13 @@ struct TrackStrip: View {
                     Text("chord tones \(Int(track.chordBias * 100))%").font(.caption)
                     Slider(value: $track.chordBias, in: 0...1)
                 }
-                if track.harmonyRole == .chords && !track.usesPreview {
+                if track.harmonyRole == .chords && !track.usesPreview && track.profile == .matriarch {
                     Text("set Matriarch VOICE MODE to 4; envelopes/filter are shared").font(.caption).foregroundColor(.secondary)
                 }
             }.disabled(fault || track.profile == .phase8 || (track.usesPreview && track.internalSettings.sound.percussion))
             ringControls
+            Toggle("mute", isOn: $track.muted).disabled(fault)
+            Toggle("use coin / dice chain", isOn: $track.useChance).disabled(fault)
             NoiseEditor(track: $track, fault: fault)
         }
         .padding(.horizontal, 16)

@@ -12,6 +12,7 @@ enum Theme {
         switch profile {
         case .matriarch: Color(red: 1.0, green: 0.62, blue: 0.2)
         case .sirin: Color(red: 0.25, green: 0.8, blue: 1.0)
+        case .software: Color.mint
         case .phase8: Color(red: 1.0, green: 0.3, blue: 0.62)
         }
     }

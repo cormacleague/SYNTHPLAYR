@@ -4,10 +4,11 @@ enum Profile: String, CaseIterable, Identifiable, Codable {
     case matriarch = "Moog Matriarch"
     case sirin = "Moog Sirin"
     case phase8 = "Korg Phase8"
+    case software = "Software instrument"
     var id: Self { self }
     var range: ClosedRange<Int> {
         switch self {
-        case .matriarch: 48...72
+        case .matriarch, .software: 48...72
         case .sirin: 36...60
         case .phase8: 36...43
         }
@@ -103,6 +104,11 @@ struct Voice {
     var chance = ChanceState()
     var pitchPosition: Double? = nil
     var velocityPosition: Double? = nil
+    var decisionRandom = PhraseRandom()
+    var queuedDecision: NoteDecision? = nil
+    var coinProbability: Double? = nil
+    var harmonicBias: Double? = nil
+    var muted = false
 
     static func pool(_ profile: Profile, transposed: Bool, low: Int, high: Int,
                      root: Int, scale: Scale) -> [Int] {
@@ -208,6 +214,12 @@ final class Engine {
     }
     deinit { clock?.cancel() }
     private var held: [Route: Set<Int>] = [:]
+    private var decisionConfig = ChanceConfig()
+    private var decisionRoutes: Set<Route> = []
+    func installChance(_ config: ChanceConfig, routes: Set<Route>) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        decisionConfig = config; decisionRoutes = routes
+    }
     private var harmony: HarmonyPlan?
     private var harmonyVoices: [Route: HarmonyVoiceData] = [:]
 
@@ -218,7 +230,7 @@ final class Engine {
         if let plan {
             for (route, requested) in configs where requested.low <= requested.high {
                 var config = requested
-                let limit = route.endpoint == UInt32.max || profiles[route] == .matriarch ? 4 : 1
+                let limit = route.endpoint == UInt32.max || profiles[route] == .matriarch || profiles[route] == .software ? 4 : 1
                 config.maximumNotes = max(1,min(limit,config.maximumNotes))
                 var previous: [Int] = []
                 var voicings: [[Int]] = []
@@ -268,15 +280,18 @@ final class Engine {
         }
     }
 
-    func configure(_ route: Route, density: Double, gate: Double, noise: NoiseSettings, chaos: Double) {
+    func configure(_ route: Route, density: Double, gate: Double, noise: NoiseSettings, chaos: Double, muted: Bool = false) {
         stateLock.lock(); defer { stateLock.unlock() }
         guard let index = storedVoices.firstIndex(where: { $0.route == route }) else { return }
         storedVoices[index].density = unit(density)
+        storedVoices[index].muted = muted
         storedVoices[index].gate = min(0.95, max(0.05, gate))
         storedVoices[index].noise = noise
         storedVoices[index].chaos = unit(chaos)
         storedVoices[index].pitchPosition = nil
         storedVoices[index].velocityPosition = nil
+        storedVoices[index].coinProbability = nil
+        storedVoices[index].harmonicBias = nil
     }
 
     func updateMusical(_ route: Route, notes: [Int], interval: Double, ring: Ring?, now: Double) {
@@ -302,7 +317,9 @@ final class Engine {
         case .pitch: storedVoices[index].pitchPosition = unit(value)
         case .chaos: storedVoices[index].chaos = unit(value)
         case .velocity: storedVoices[index].velocityPosition = unit(value)
-        case .vibe, .tone, .attack, .decay, .release, .level, .noise: break
+        case .coinBias: storedVoices[index].coinProbability = unit(value)
+        case .chordBias: storedVoices[index].harmonicBias = unit(value)
+        case .vibe, .tone, .attack, .decay, .release, .level, .noise, .duty: break
         }
     }
 
@@ -312,7 +329,14 @@ final class Engine {
         hits = []
         for index in storedVoices.indices {
             var voice = storedVoices[index]
-            if let notes = held[voice.route], now >= min(voice.releaseAt, voice.next) {
+            let chanceActive = decisionConfig.enabled && decisionRoutes.contains(voice.route) && voice.noise?.frozen != true
+            var noteChance = decisionConfig
+            if let override = voice.coinProbability { noteChance.headsProbability = override }
+            if chanceActive && voice.queuedDecision == nil { voice.queuedDecision = noteChance.decide(random: &voice.decisionRandom) }
+            let decision = chanceActive ? voice.queuedDecision ?? NoteDecision() : NoteDecision()
+            let chordRole = harmony != nil && harmonyVoices[voice.route]?.config.role == .chords
+            let sustaining = !voice.muted && decision.action == .sustain && held[voice.route]?.isEmpty == false
+            if !sustaining, let notes = held[voice.route], (voice.muted || now >= voice.releaseAt || (!chordRole && now >= voice.next)) {
                 for note in notes.sorted() { guard release(voice.route, note: note) else { return false } }
             }
             if now >= voice.next {
@@ -329,7 +353,7 @@ final class Engine {
                 if availableNotes.isEmpty, let harmony, let data = harmonyVoices[voice.route], data.config.role != .independent {
                     availableNotes = data.tones[harmony.index(musicalClock)]
                 }
-                if hit && !availableNotes.isEmpty && threshold < voice.density {
+                if !voice.muted && hit && !availableNotes.isEmpty && decision.action != .rest && decision.action != .sustain && threshold < voice.density {
                     var note: Int
                     var velocity = 88
                     if let settings = voice.noise {
@@ -356,7 +380,7 @@ final class Engine {
                         case .roots:
                             sounding = data.roots[chordIndex].first.map { [$0] } ?? []
                         case .tones:
-                            if Double.random(in: 0..<1, using: &voice.pitchRandom) < data.config.bias {
+                            if Double.random(in: 0..<1, using: &voice.pitchRandom) < (voice.harmonicBias ?? data.config.bias) {
                                 sounding = data.tones[chordIndex].randomElement(using: &voice.pitchRandom).map { [$0] } ?? []
                             }
                         case .arpeggio:
@@ -366,18 +390,60 @@ final class Engine {
                         case .independent: break
                         }
                     }
+                    if sounding.count == 1 {
+                        let old = voice.previous ?? note
+                        let nearest = availableNotes.indices.min { abs(availableNotes[$0] - old) < abs(availableNotes[$1] - old) } ?? 0
+                        switch decision.action {
+                        case .repeatNote: sounding = [old]
+                        case .up: sounding = [availableNotes[min(availableNotes.count - 1, nearest + 1)]]
+                        case .down: sounding = [availableNotes[max(0, nearest - 1)]]
+                        case .octave: sounding = [availableNotes.min { abs($0 - old - 12) < abs($1 - old - 12) }!]
+                        case .degree: sounding = [availableNotes[min(availableNotes.count - 1,max(0,decision.degree))]]
+                        case .walk:
+                            sounding = [availableNotes[min(availableNotes.count - 1,max(0,nearest + Int.random(in: -1...1,using:&voice.decisionRandom)))]]
+                        case .wheel:
+                            let weights = voice.noise?.weights ?? Array(repeating:1,count:8)
+                            let mapped = availableNotes.indices.map { weights[$0 % 8] }
+                            sounding = [availableNotes[ChanceState.weighted(mapped,random:&voice.decisionRandom)]]
+                        case .chordTone:
+                            if let harmony, let data=harmonyVoices[voice.route] {
+                                sounding = data.tones[harmony.index(musicalClock)].randomElement(using:&voice.decisionRandom).map { [$0] } ?? sounding
+                            }
+                        default: break
+                        }
+                    }
+                    if let oldNotes = held[voice.route] {
+                        for old in oldNotes.sorted() { guard release(voice.route, note: old) else { return false } }
+                    }
                     // Retain each note before sending, including a partially delivered chord.
                     for pitch in sounding {
                         held[voice.route, default: []].insert(pitch)
                         guard send(voice.route, [0x90 | voice.route.channel, UInt8(pitch), UInt8(max(1, min(127, velocity)))]) else { return false }
                     }
-                    if sounding.isEmpty { storedVoices[index] = voice; continue }
-                    note = sounding[0]
-                    hits.append(voice.route)
-                    if pendingHits.count < 512 { pendingHits.append(voice.route) }
-                    voice.previous = note
-                    voice.releaseAt = now + voice.interval * voice.gate
+                    if let first = sounding.first {
+                        note = first
+                        hits.append(voice.route)
+                        if pendingHits.count < 512 { pendingHits.append(voice.route) }
+                        voice.previous = note
+                        var distance = 1
+                        if chordRole, let ring = voice.ring {
+                            distance = (1...ring.steps).first { ring.contains(voice.step - 1 + $0) } ?? 1
+                        }
+                        voice.releaseAt = now + voice.interval * Double(distance) * voice.gate
+                    }
                 }
+                if chanceActive {
+                    voice.queuedDecision = noteChance.decide(random: &voice.decisionRandom)
+                    if voice.queuedDecision?.action == .sustain {
+                        voice.releaseAt = voice.next + voice.interval
+                    } else if sustaining {
+                        var distance = 1
+                        if chordRole, let ring = voice.ring {
+                            distance = (1...ring.steps).first { ring.contains(voice.step - 1 + $0) } ?? 1
+                        }
+                        voice.releaseAt = now + voice.interval * Double(distance) * voice.gate
+                    }
+                } else { voice.queuedDecision = nil }
             }
             storedVoices[index] = voice
         }
