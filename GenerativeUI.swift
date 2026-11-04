@@ -12,9 +12,9 @@ struct SoundNoisePanel: View {
                 Button("harmony demo", action: session.addHarmonyDemo)
                     .disabled(session.running || session.tracks.count > Session.maximumTracks - 3)
                 Button("＋ Internal synth") { session.addInternal(.keys) }
-                    .disabled(session.running || session.tracks.count >= Session.maximumTracks)
+                    .disabled(session.fault || session.tracks.count >= Session.maximumTracks)
                 Button("＋ Drum kit", action: session.addDrumKit)
-                    .disabled(session.running || session.tracks.count > Session.maximumTracks - 3)
+                    .disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
             }
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading) {

@@ -4,6 +4,7 @@ import Foundation
     static func main() {
         GenerativeChecks.run()
         StabilityChecks.run()
+        LiveTrackChecks.run()
         try! HarmonyChecks.run()
         try! ChanceChecks.run()
         let session = Session()
@@ -90,8 +91,9 @@ import Foundation
         precondition(session.engine.tick(0))
         session.running = true
         session.removeTrack(removalID)
-        precondition(session.tracks.isEmpty && !session.running)
+        precondition(session.tracks.isEmpty && session.running)
         precondition(removalEvents == [[0x90, 60, 88], [0x80, 60, 0]])
+        session.stop()
         session.addTrack()
 
         let controlID = session.tracks[0].id

@@ -17,10 +17,10 @@ struct ConfigurationSidebar: View {
                             ForEach(session.outputs) { Text($0.name).tag($0.id) }
                         }.labelsHidden()
                         Stepper("MIDI ch \(track.channel)",value:$track.channel,in:1...16).disabled(track.usesPreview)
-                    }.disabled(session.running).padding(8).background(Color.white.opacity(0.04)).cornerRadius(8)
+                    }.disabled(session.running && track.enabled).padding(8).background(Color.white.opacity(0.04)).cornerRadius(8)
                 }
                 DiagnosticsPanel(session: session)
-                Text("routing edits require Stop; musical controls stay live").font(.caption).foregroundColor(.secondary)
+                Text("turn a track off to edit its routing; other tracks keep playing").font(.caption).foregroundColor(.secondary)
             }.padding(10)
         }.frame(width:220).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
             .disabled(session.fault)
@@ -36,6 +36,7 @@ struct PerformanceTrack: View {
             VStack(alignment:.leading) {
                 Text(track.usesPreview ? track.internalSettings.sound.rawValue : track.profile.rawValue).font(.headline)
                 Text(track.harmonyRole.rawValue).font(.caption).foregroundColor(.secondary)
+                Toggle("on",isOn:$track.enabled)
                 Toggle("mute",isOn:$track.muted)
             }.frame(width:155,alignment:.leading)
             VStack {
@@ -60,7 +61,7 @@ struct PerformanceTrack: View {
             }
             Spacer(minLength:0)
         }.padding(12).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
-            .disabled(session.fault || !track.enabled)
+            .disabled(session.fault)
     }
 }
 

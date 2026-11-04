@@ -305,7 +305,7 @@ struct TrackStrip: View {
             Toggle("Enable", isOn: $track.enabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
-                .disabled(running || fault)
+                .disabled(fault)
             Picker("Profile", selection: Binding(
                 get: { track.profile },
                 set: { profile in
@@ -319,7 +319,7 @@ struct TrackStrip: View {
             }
             .labelsHidden()
             .fixedSize()
-            .disabled(running || fault)
+            .disabled((running && track.enabled) || fault)
             Spacer()
             Picker("Output", selection: Binding(
                 get: { track.destination },
@@ -331,19 +331,19 @@ struct TrackStrip: View {
             }
             .labelsHidden()
             .frame(maxWidth: 280)
-            .disabled(running || fault)
+            .disabled((running && track.enabled) || fault)
             Stepper(track.usesPreview ? "Ch –" : "Ch \(track.channel)", value: Binding(
                 get: { track.channel },
                 set: { track.channel = $0; track.vibeValues = [:] }), in: 1...16)
                 .font(.callout.monospacedDigit())
                 .fixedSize()
-                .disabled(track.usesPreview || running || fault)
+                .disabled(track.usesPreview || (running && track.enabled) || fault)
             Button(action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain)
                 .font(.title3)
                 .disabled(fault)
                 .accessibilityLabel("Remove synth")
-                .help("Remove this synth. Playback stops first to release held notes.")
+                .help("Remove this synth. Only this synth’s held notes are released.")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

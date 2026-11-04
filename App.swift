@@ -64,6 +64,7 @@ final class Session: ObservableObject {
     @Published var harmony = HarmonySettings()
     @Published var decision = ChanceConfig()
     @Published var harmonyError = ""
+    private var liveOwners: [Route: UUID] = [:]
     private var lastHarmonySettings: HarmonySettings?
     private var lastHarmonyRoot = -1
     private var lastHarmonyScale = Scale.minor
@@ -143,7 +144,7 @@ final class Session: ObservableObject {
     static let maximumTracks = 16
 
     func addTrack() {
-        guard !running, !fault, tracks.count < Self.maximumTracks,
+        guard !fault, tracks.count < Self.maximumTracks,
               let slot = (UInt8(0)..<16).first(where: { candidate in
                   !tracks.contains(where: { $0.previewChannel == candidate })
               }) else { return }
@@ -167,7 +168,7 @@ final class Session: ObservableObject {
         tracks[index].noise.pitch = sound.percussion ? 0 : 0.5
         if sound == .hat || sound == .shaker { tracks[index].internalSettings.tone = 0.95 }
         if sound == .snare { tracks[index].internalSettings.tone = 0.8 }
-        message = "Added \(sound.rawValue). Press Play to hear the internal instrument."
+        message = "Added \(sound.rawValue). \(running ? "Joining playback." : "Press Play to hear it.")"
     }
 
     func addHarmonyDemo() {
@@ -190,7 +191,7 @@ final class Session: ObservableObject {
     }
 
     func addDrumKit() {
-        guard !running, !fault, tracks.count <= Self.maximumTracks - 3 else { return }
+        guard !fault, tracks.count <= Self.maximumTracks - 3 else { return }
         addInternal(.kick)
         addInternal(.snare)
         addInternal(.hat)
@@ -198,7 +199,12 @@ final class Session: ObservableObject {
 
     func removeTrack(_ id: UUID) {
         guard !fault, tracks.contains(where: { $0.id == id }) else { return }
-        if running { stop() }
+        if running {
+            let owned = liveOwners.first(where: { $0.value == id })?.key
+                ?? (liveOwners.isEmpty ? tracks.first(where: { $0.id == id })?.route : nil)
+            let remaining = engine.voices.filter { $0.route != owned }
+            guard engine.reconcile(remaining) else { stop(panic: true); return }
+        }
         guard !fault else { return }
         tracks.removeAll { $0.id == id }
         for index in motions.indices {
@@ -359,6 +365,7 @@ final class Session: ObservableObject {
         lastAutoRoll = -.infinity
         chanceRandom = PhraseRandom(state: UInt64(clamping: seed))
         lastRollSeed = seed
+        liveOwners = Dictionary(uniqueKeysWithValues: tracks.filter(\.enabled).map { ($0.route, $0.id) })
         running = true
         message = "Playing \(voices.count) track(s)."
         nextConnectionCheck = start
@@ -549,8 +556,70 @@ final class Session: ObservableObject {
         }
     }
 
+    /// Called on the main/control thread; admission cannot interrupt other tracks.
+    func reconcileTracks(at now: Double) {
+        guard running, !fault else { return }
+        let endpoints = Set(outputs.map(\.id))
+        var routes: Set<Route> = []
+        var requested: [Voice] = []
+        var owners: [Route: UUID] = [:]
+        let current = Dictionary(uniqueKeysWithValues: engine.voices.map { ($0.route, $0) })
+        // Existing owners win collisions regardless of where new tracks sit in the list.
+        let ordered = tracks.indices.sorted {
+            let a = (1...16).contains(tracks[$0].channel) && liveOwners[tracks[$0].route] == tracks[$0].id
+            let b = (1...16).contains(tracks[$1].channel) && liveOwners[tracks[$1].route] == tracks[$1].id
+            return a && !b
+        }
+        for index in ordered where tracks[index].enabled {
+            let track = tracks[index]
+            guard (1...16).contains(track.channel), track.usesPreview || endpoints.contains(track.destination) else {
+                tracks[index].enabled = false
+                message = "Track left off: select an available output and channel."
+                continue
+            }
+            guard routes.insert(track.route).inserted else {
+                tracks[index].enabled = false
+                message = "Track left off: that output/channel is already playing."
+                continue
+            }
+            if let voice = current[track.route], liveOwners[track.route] == track.id, voice.profile == track.profile {
+                requested.append(voice); owners[track.route] = track.id; continue
+            }
+            let notes = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
+                                   high: track.high, root: root, scale: scale)
+            guard !notes.isEmpty || (harmony.enabled && track.harmonyRole != .independent && track.profile != .phase8) else {
+                tracks[index].enabled = false; message = "Track left off: choose a playable pitch range."; continue
+            }
+            if track.usesPreview {
+                preview.configure(channel: track.route.channel, profile: track.profile, notes: notes, root: root, scale: scale)
+                preview.setSound(channel: track.route.channel, settings: track.internalSettings, profile: track.profile)
+                guard preview.start() else {
+                    tracks[index].enabled = false; message = "Internal audio could not start; other tracks continue."; continue
+                }
+            }
+            let interval = 60 / bpm / Double(track.division)
+            let steps = floor(engine.musicalTime.beats * Double(track.division)) + 1
+            let next = now + max(0, steps / Double(track.division) - engine.musicalTime.beats) * 60 / bpm
+            requested.append(Voice(route: track.route, profile: track.profile, notes: notes,
+                density: track.density, gate: track.gate, interval: interval, next: next,
+                ring: track.euclidean ? track.ring : nil,
+                random: PhraseRandom(state: UInt64(clamping: seed) &+ UInt64(track.previewChannel)),
+                pitchRandom: PhraseRandom(state: track.pitchSeed), noise: track.noise, chaos: chaos,
+                decisionRandom: PhraseRandom(state: track.pitchSeed ^ 0x4348414E4345), muted: track.muted))
+            owners[track.route] = track.id
+        }
+        let replacing = Set(owners.keys.filter { liveOwners[$0] != nil && liveOwners[$0] != owners[$0] })
+        guard engine.reconcile(requested, replacing: replacing) else {
+            stop(panic: true); message = "Track cleanup failed. " + message; return
+        }
+        if owners != liveOwners || requested.contains(where: { current[$0.route]?.profile != $0.profile }) { lastHarmonySettings = nil }
+        liveOwners = owners
+    }
+
     func updateMotion(at seconds: Double) {
         guard running, !fault else { return }
+        reconcileTracks(at: ProcessInfo.processInfo.systemUptime)
+        guard running else { return }
         applyHarmony()
         engine.installChance(decision, routes: Set(tracks.filter(\.useChance).map(\.route)))
         engine.setClock(bpm: bpm, turnLength: masterLength, at: ProcessInfo.processInfo.systemUptime)
@@ -676,7 +745,7 @@ struct Player: View {
                 Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 170)
             }
-            Text("generative USB MIDI   /   0.7.1").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.7.2").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -724,15 +793,15 @@ struct Player: View {
                     }
                     HStack {
                     Button("＋ Internal synth") { session.addInternal(.keys) }
-                        .disabled(session.running || session.fault || session.tracks.count >= Session.maximumTracks)
+                        .disabled(session.fault || session.tracks.count >= Session.maximumTracks)
                     Button("＋ Drum kit", action: session.addDrumKit)
-                        .disabled(session.running || session.fault || session.tracks.count > Session.maximumTracks - 3)
+                        .disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
                     Button(action: session.addTrack) {
                         Label("Add synth", systemImage: "plus.circle.fill")
                     }
                     .controlSize(.large)
-                    .disabled(session.running || session.fault || session.tracks.count >= Session.maximumTracks)
-                    .help("Add up to 16 synth tracks while stopped.")
+                    .disabled(session.fault || session.tracks.count >= Session.maximumTracks)
+                    .help("Add up to 16 synth tracks, including during playback.")
                     .padding(.vertical, 8)
                     }
                 }

@@ -265,6 +265,32 @@ final class Engine {
         return true
     }
 
+    /// Change membership under the same lock as note scheduling. Survivors retain
+    /// their clocks, random streams, queued decisions and held notes.
+    func reconcile(_ requested: [Voice], replacing: Set<Route> = []) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard !clockFailed, Set(requested.map(\.route)).count == requested.count else { return false }
+        let wanted = Dictionary(uniqueKeysWithValues: requested.map { ($0.route, $0.profile) })
+        let retiring = Set(storedVoices.filter {
+            wanted[$0.route] != $0.profile || replacing.contains($0.route)
+        }.map(\.route))
+        // Remove schedulers before releasing; failed releases remain tracked for Panic.
+        storedVoices.removeAll { retiring.contains($0.route) }
+        pendingHits.removeAll { retiring.contains($0) }
+        for route in retiring {
+            for note in (held[route] ?? []).sorted() {
+                if !release(route, note: note) { clockFailed = true; return false }
+            }
+            harmonyVoices.removeValue(forKey: route)
+        }
+        let survivors = Set(storedVoices.map(\.route))
+        for voice in requested where !survivors.contains(voice.route) {
+            used[voice.route] = voice.profile
+            storedVoices.append(voice)
+        }
+        return true
+    }
+
     private func release(_ route: Route, note: Int) -> Bool {
         let status: UInt8 = used[route] == .phase8 ? 0x90 : 0x80
         guard send(route, [status | route.channel, UInt8(note), 0]) else { return false }

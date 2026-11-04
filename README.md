@@ -2,7 +2,9 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.7.1
+## Current milestone: 0.7.2
+
+Live track controls: add instruments/drum kits, switch tracks on/off and remove them without restarting playback. See [0.7.2 notes](VERSION-0.7.2.md).
 
 Layout fixes: configuration has its own sidebar space, the Edit/Perform switch no longer wraps its label, and narrow windows allow horizontal scrolling to reach every control.
 
@@ -55,6 +57,6 @@ Development lives in [cormacleague/SYNTHPLAYR](https://github.com/cormacleague/S
 
 ## Known limits / next milestones
 
-Routing, hardware profile/channel changes and track additions still require stopping. Waves and turn-event application use a 20 Hz control loop; note scheduling runs independently, but this is not sample-accurate DAW automation. Turn catch-up after a long sleep is bounded. Internal audio is lightweight four-voice-per-track synthesis, not an emulation of the hardware.
+Tracks can be added, enabled, disabled and removed during playback. Turn a track off to change its output, profile or channel, then enable it again; other tracks keep playing. Waves and turn-event application use a 20 Hz control loop; note scheduling runs independently, but this is not sample-accurate DAW automation. Turn catch-up after a long sleep is bounded. Internal audio is lightweight four-voice-per-track synthesis, not an emulation of the hardware.
 
 Theory-weighted progression generation, harmonic tension, microtonal output, Phase8 tuning-aware harmony, independent local turns and deeper nested chance graphs remain future work. Per-note face mappings are separate from the legacy global Roll/Spin palette behavior. See [0.7 notes](VERSION-0.7.md) for precise behavior and limitations.
