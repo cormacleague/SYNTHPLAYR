@@ -1,0 +1,26 @@
+name: macOS checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Swift toolchain
+        run: swift --version
+      - name: Check shell syntax
+        run: bash -n build.sh test.sh
+      - name: Test and build
+        run: make check
+      - name: Verify universal binary and signature
+        run: |
+          lipo SYNTHPLAYR.app/Contents/MacOS/SYNTHPLAYR -verify_arch arm64 x86_64
+          codesign --verify --strict SYNTHPLAYR.app

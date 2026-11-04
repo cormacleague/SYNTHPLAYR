@@ -1,0 +1,28 @@
+# Local builds and Swift tooling
+SYNTHPLAYR.app/
+.build/
+build/
+DerivedData/
+.swiftpm/
+
+# macOS and editor state
+.DS_Store
+*.xcuserstate
+xcuserdata/
+.idea/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.zip
+*.dmg
+*.wav
+*.aiff
+*.log
+*.pem
+*.key
+*.token

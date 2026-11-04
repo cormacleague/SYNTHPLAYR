@@ -1,0 +1,464 @@
+import SwiftUI
+
+// Select the property wrapper on toolchains that also expose a State macro.
+private typealias ViewState<Value> = SwiftUI.State<Value>
+
+/// A rotary control. Drag up or right to increase; double-click to restore the default.
+struct Knob: View {
+    let label: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let defaultValue: Double
+    let accent: Color
+    var displayText: String? = nil
+    @Environment(\.isEnabled) private var isEnabled
+    @ViewState private var dragStart: Double?
+
+    private let diameter: CGFloat = 54
+    private let sweep = 0.75 // Fraction of a full turn the knob travels.
+    private var span: Double { range.upperBound - range.lowerBound }
+    private var fraction: Double { (value - range.lowerBound) / span }
+    private var percent: String { "\(Int((value * 100).rounded()))%" }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            dial
+            Text(label.uppercased()).font(Theme.labelFont).foregroundColor(Theme.engraving)
+            Text(displayText ?? percent).font(Theme.labelFont.monospacedDigit()).foregroundColor(.white)
+        }
+        .opacity(isEnabled ? 1 : 0.55)
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue(displayText ?? percent)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: set(value + span / 20)
+            case .decrement: set(value - span / 20)
+            @unknown default: break
+            }
+        }
+    }
+
+    private var dial: some View {
+        ZStack {
+            arc(to: 1).stroke(Color.white.opacity(0.14), style: arcStroke)
+            arc(to: fraction).stroke(accent, style: arcStroke).shadow(color: accent.opacity(0.8), radius: 4)
+            // The lighting stays fixed while only the pointer turns, like a real knob under a lamp.
+            Circle()
+                .fill(AngularGradient(colors: [.gray, .black, .gray, .white.opacity(0.75), .gray, .black, .gray],
+                                      center: .center))
+                .padding(7)
+                .shadow(color: .black.opacity(0.7), radius: 5, y: 4)
+            Circle()
+                .fill(LinearGradient(colors: [Color(white: 0.34), Color(white: 0.14)],
+                                     startPoint: .top, endPoint: .bottom))
+                .padding(10)
+            Capsule()
+                .fill(Color.white)
+                .frame(width: 2.5, height: 11)
+                .offset(y: -(diameter / 2 - 16))
+                .rotationEffect(.degrees(360 * sweep * (fraction - 0.5)))
+        }
+        .frame(width: diameter, height: diameter)
+        .contentShape(Circle())
+        .gesture(DragGesture(minimumDistance: 1)
+            .onChanged { drag in
+                let start = dragStart ?? value
+                dragStart = start
+                let movement = Double(drag.translation.width - drag.translation.height)
+                set(start + movement / 180 * span)
+            }
+            .onEnded { _ in dragStart = nil })
+        .onTapGesture(count: 2) { value = defaultValue }
+    }
+
+    private var arcStroke: StrokeStyle { StrokeStyle(lineWidth: 2.5, lineCap: .round) }
+
+    private func arc(to end: Double) -> some Shape {
+        Circle().trim(from: 0, to: sweep * end).rotation(.degrees(135))
+    }
+
+    private func set(_ newValue: Double) {
+        value = min(max(newValue, range.lowerBound), range.upperBound)
+    }
+}
+
+/// Lights while a note is held on `route` and fades after release. Reads `NoteActivity` on its
+/// own capped timeline so notes never invalidate the SwiftUI hierarchy from the playback tick.
+struct NoteLED: View {
+    let route: Route
+    let color: Color
+    let running: Bool
+    let activity: NoteActivity
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !running)) { _ in
+            let level = running ? activity.level(route, at: ProcessInfo.processInfo.systemUptime) : 0
+            Circle()
+                .fill(RadialGradient(colors: [.white, color], center: .center, startRadius: 0, endRadius: 6))
+                .overlay(Circle().fill(Color.black.opacity(0.72 * (1 - level))))
+                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
+                .shadow(color: color.opacity(level), radius: 7)
+        }
+        .frame(width: 12, height: 12)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A recessed tempo readout beside a console-style fader. Click or drag anywhere on the fader.
+struct TempoFader: View {
+    @Binding var bpm: Double
+    let range: ClosedRange<Double>
+    @Environment(\.isEnabled) private var isEnabled
+
+    private let capWidth: CGFloat = 14
+    private let height: CGFloat = 28
+    private var fraction: Double { (bpm - range.lowerBound) / (range.upperBound - range.lowerBound) }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            readout
+            fader
+                .accessibilityRepresentation {
+                    Slider(value: $bpm, in: range, step: 1) { Text("Tempo") }
+                }
+        }
+        .opacity(isEnabled ? 1 : 0.55)
+    }
+
+    private var readout: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text("\(Int(bpm))")
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .foregroundColor(Theme.readout)
+                .frame(width: 28, alignment: .trailing)
+            Text("BPM").font(Theme.labelFont).foregroundColor(Theme.engraving)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: height)
+        .recessed()
+        .accessibilityHidden(true)
+    }
+
+    private var fader: some View {
+        GeometryReader { geometry in
+            let travel = geometry.size.width - capWidth
+            let capX = capWidth / 2 + travel * fraction
+            ZStack(alignment: .leading) {
+                ticks(travel: travel)
+                Capsule().fill(Color.black.opacity(0.7))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                    .frame(height: 5)
+                Capsule().fill(Theme.readout.opacity(0.85))
+                    .frame(width: max(capX, 0), height: 3)
+                    .shadow(color: Theme.readout.opacity(0.6), radius: 3)
+                    .padding(.leading, 1)
+                cap.offset(x: capX - capWidth / 2)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                let position = (drag.location.x - capWidth / 2) / max(travel, 1)
+                let span = range.upperBound - range.lowerBound
+                let value = (range.lowerBound + Double(position) * span).rounded()
+                bpm = min(max(value, range.lowerBound), range.upperBound)
+            })
+        }
+        .frame(height: height)
+    }
+
+    /// Fine marks every 5 BPM and longer marks every 20, lined up with the center of the cap.
+    private func ticks(travel: CGFloat) -> some View {
+        Canvas { context, size in
+            let span = range.upperBound - range.lowerBound
+            let middle = size.height / 2
+            for value in stride(from: 5 * (range.lowerBound / 5).rounded(.up), through: range.upperBound, by: 5) {
+                let x = capWidth / 2 + travel * (value - range.lowerBound) / span
+                let major = value.truncatingRemainder(dividingBy: 20) == 0
+                let inner: CGFloat = 6
+                let outer: CGFloat = major ? 13 : 9
+                var marks = Path()
+                marks.move(to: CGPoint(x: x, y: middle - outer))
+                marks.addLine(to: CGPoint(x: x, y: middle - inner))
+                marks.move(to: CGPoint(x: x, y: middle + inner))
+                marks.addLine(to: CGPoint(x: x, y: middle + outer))
+                context.stroke(marks, with: .color(.white.opacity(major ? 0.42 : 0.2)), lineWidth: 1)
+            }
+        }
+    }
+
+    private var cap: some View {
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
+            .fill(LinearGradient(colors: [Color(white: 0.62), Color(white: 0.3), Color(white: 0.5)],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .stroke(Color.white.opacity(0.28), lineWidth: 0.5))
+            .overlay(Rectangle().fill(Color.white).frame(width: 1.5).padding(.vertical, 5))
+            .frame(width: capWidth, height: height)
+            .shadow(color: .black.opacity(0.7), radius: 3, y: 2)
+    }
+}
+
+/// Floating glass buttons beside a recessed hardware status display.
+struct TransportBar: View {
+    @ObservedObject var session: Session
+
+    private var lamp: Color {
+        session.fault ? .red : session.running ? .green : Color(white: 0.3)
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            GlassGroup {
+                HStack(spacing: 6) {
+                    Button {
+                        session.play(session.tracks, bpm: session.bpm, root: session.root, scale: session.scale)
+                    } label: {
+                        Label("Play", systemImage: "play.fill")
+                    }
+                    .glassButton(prominent: true)
+                    .tint(.green)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(session.running || session.fault || session.midi.status != 0)
+
+                    Button { session.stop() } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                    }
+                    .glassButton()
+                    .keyboardShortcut(.escape)
+
+                    Button { session.stop(panic: true) } label: {
+                        Label("Panic", systemImage: "exclamationmark.triangle.fill")
+                    }
+                    .glassButton()
+                    .tint(.red)
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+
+                    if session.fault {
+                        Button("Clear After Hardware Reset") { session.confirmReset = true }
+                            .glassButton()
+                    }
+                }
+                .controlSize(.large)
+            }
+            .fixedSize()
+            statusDisplay
+        }
+    }
+
+    private var statusDisplay: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(lamp)
+                .frame(width: 8, height: 8)
+                .shadow(color: session.running || session.fault ? lamp : .clear, radius: 5)
+                .accessibilityHidden(true)
+            Text(session.message)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundColor(session.fault ? Color(red: 1, green: 0.55, blue: 0.5) : Theme.readout)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(minHeight: 36)
+        .recessed()
+    }
+}
+
+struct TrackStrip: View {
+    @Binding var track: Track
+    let outputs: [Destination]
+    let running: Bool
+    let activity: NoteActivity
+
+    let fault: Bool
+    let playhead: Int?
+    let rotate: (Int) -> Void
+    let reroll: () -> Void
+    let remove: () -> Void
+    let changeVibe: (UInt8, Int) -> Void
+
+    private var accent: Color { Theme.accent(track.profile) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            header
+            HStack(alignment: .top, spacing: 12) {
+                panel.frame(maxWidth: .infinity)
+                if track.usesPreview {
+                    InternalPanel(track: $track, running: running).disabled(fault)
+                } else {
+                VibesPanel(track: $track, available: !fault && !track.usesPreview
+                           && outputs.contains(where: { $0.id == track.destination }), change: changeVibe)
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            NoteLED(route: track.route, color: accent, running: running, activity: activity)
+            Toggle("Enable", isOn: $track.enabled)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .disabled(running || fault)
+            Picker("Profile", selection: Binding(
+                get: { track.profile },
+                set: { profile in
+                    track.vibeValues = [:]
+                    track.vibeGroup = ""
+                    track.profile = profile
+                    track.low = profile.range.lowerBound
+                    track.high = profile.range.upperBound
+                })) {
+                ForEach(Profile.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .disabled(running || fault)
+            Spacer()
+            Picker("Output", selection: Binding(
+                get: { track.destination },
+                set: { track.destination = $0; track.vibeValues = [:] })) {
+                Text("Select output").tag(UInt32(0))
+                Text("Preview (built-in synth)").tag(PreviewSynth.endpoint)
+                if !outputs.isEmpty { Divider() }
+                ForEach(outputs) { Text($0.name).tag($0.id) }
+            }
+            .labelsHidden()
+            .frame(maxWidth: 280)
+            .disabled(running || fault)
+            Stepper(track.usesPreview ? "Ch –" : "Ch \(track.channel)", value: Binding(
+                get: { track.channel },
+                set: { track.channel = $0; track.vibeValues = [:] }), in: 1...16)
+                .font(.callout.monospacedDigit())
+                .fixedSize()
+                .disabled(track.usesPreview || running || fault)
+            Button(action: remove) { Image(systemName: "minus.circle") }
+                .buttonStyle(.plain)
+                .font(.title3)
+                .disabled(fault)
+                .accessibilityLabel("Remove synth")
+                .help("Remove this synth. Playback stops first to release held notes.")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassSurface(Capsule(), tint: track.enabled ? accent.opacity(0.28) : nil)
+    }
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("RHYTHM & PITCH").font(.system(.headline, design: .monospaced))
+            HStack(alignment: .center, spacing: 16) {
+                RingView(ring: track.ring, playhead: track.enabled ? playhead : nil, accent: accent)
+                    .opacity(track.euclidean ? 1 : 0.25)
+                    .accessibilityHidden(!track.euclidean)
+                Knob(label: track.euclidean ? "Hit chance" : "Density", value: $track.density, range: 0...1,
+                     defaultValue: 0.5, accent: accent)
+                    .disabled(running || fault)
+                Knob(label: "Gate", value: $track.gate, range: 0.05...0.95,
+                     defaultValue: 0.65, accent: accent)
+                    .disabled(running || fault)
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Step", selection: $track.division) {
+                        Text("Quarter").tag(1)
+                        Text("Eighth").tag(2)
+                        Text("Sixteenth").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                    if track.profile == .phase8 && track.usesPreview {
+                        Text("Preview plays the eight resonator slots in the current key and scale.")
+                            .font(.caption).foregroundColor(.secondary)
+                    } else if track.profile == .phase8 {
+                        Toggle("Static +2 octaves (60–67)", isOn: $track.transpose)
+                        Text("Static assignment required. Standard mapping uses MIDI 36–43.")
+                            .font(.caption).foregroundColor(.secondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Stepper("Low MIDI note \(track.low)", value: $track.low, in: 0...127)
+                            Stepper("High MIDI note \(track.high)", value: $track.high, in: 0...127)
+                        }
+                        .font(.callout.monospacedDigit())
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(running || fault)
+            }
+            ringControls
+            NoiseEditor(track: $track, fault: fault)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [Theme.panelTop, Theme.panelBottom],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.1), lineWidth: 1))
+                .shadow(color: .black.opacity(0.5), radius: 8, y: 4)
+        )
+    }
+
+    private var ringControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+            Toggle("Ring", isOn: $track.euclidean).disabled(running || fault)
+            Stepper("\(track.ring.steps) steps", value: $track.ring.steps, in: 1...32)
+                .onChange(of: track.ring.steps) { steps in
+                    track.ring.hits = min(track.ring.hits, steps)
+                    rotate(min(track.ring.rotation, steps - 1))
+                }
+                .disabled(running || fault || !track.euclidean)
+            Stepper("\(track.ring.hits) hits", value: $track.ring.hits, in: 0...track.ring.steps)
+                .disabled(running || fault || !track.euclidean)
+            Stepper("Rotate \(track.ring.rotation)", value: Binding(
+                get: { track.ring.rotation }, set: rotate), in: 0...(track.ring.steps - 1))
+                .disabled(fault || !track.euclidean)
+            }
+            HStack(spacing: 14) {
+            Toggle("Lock", isOn: $track.locked).disabled(running || fault)
+            Button("Reroll Pitch", action: reroll)
+                .glassButton()
+                .disabled(running || fault || track.locked)
+            }
+        }
+        .font(.callout.monospacedDigit())
+    }
+
+}
+
+struct RingView: View {
+    let ring: Ring
+    let playhead: Int?
+    let accent: Color
+
+    var body: some View {
+        Canvas { context, size in
+            drawRing(in: context, size: size)
+        }
+        .frame(width: 98, height: 98)
+        .accessibilityLabel("\(ring.hits) hits over \(ring.steps) steps")
+    }
+
+    private func drawRing(in context: GraphicsContext, size: CGSize) {
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let radius: CGFloat = min(size.width, size.height) / 2 - 8
+        let circle = CGRect(x: center.x - radius, y: center.y - radius,
+                            width: radius * 2, height: radius * 2)
+        context.stroke(Path(ellipseIn: circle), with: .color(.secondary.opacity(0.35)))
+        for step in 0..<ring.steps {
+            let angle = Double(step) * 2 * Double.pi / Double(ring.steps) - Double.pi / 2
+            let point = CGPoint(x: center.x + CGFloat(cos(angle)) * radius,
+                                y: center.y + CGFloat(sin(angle)) * radius)
+            let hit = ring.contains(step)
+            let active = step == playhead
+            let diameter: CGFloat = active ? 9 : hit ? 7 : 4
+            let dot = CGRect(x: point.x - diameter / 2, y: point.y - diameter / 2,
+                             width: diameter, height: diameter)
+            let color: Color = active ? .orange : hit ? accent : .secondary
+            context.fill(Path(ellipseIn: dot), with: .color(color))
+        }
+        context.draw(Text("\(ring.hits)/\(ring.steps)").font(.caption.monospaced()), at: center)
+    }
+}

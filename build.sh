@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+app="$tmp/SYNTHPLAYR.app"
+mkdir -p "$app/Contents/MacOS"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.synthplayr.player</string>
+<key>CFBundleName</key><string>SYNTHPLAYR</string>
+<key>CFBundleExecutable</key><string>SYNTHPLAYR</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.5</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+for arch in arm64 x86_64; do
+    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -O -target "$arch-apple-macosx13.0" Generative.swift Engine.swift MIDI.swift Preview.swift Theme.swift Vibes.swift GenerativeUI.swift Controls.swift WaveShader.swift Waves.swift App.swift -o "$tmp/$arch"
+done
+lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/SYNTHPLAYR"
+codesign --force --sign - "$app"
+ditto --norsrc --noextattr "$app" SYNTHPLAYR.app
