@@ -109,6 +109,11 @@ struct Voice {
     var coinProbability: Double? = nil
     var harmonicBias: Double? = nil
     var muted = false
+    var ensembleMask: [Bool]? = nil
+    var ensembleBeat = 0.25
+    var ensembleIndex: Int? = nil
+    var swing = 0.0
+    var velocityScale = 1.0
 
     static func pool(_ profile: Profile, transposed: Bool, low: Int, high: Int,
                      root: Int, scale: Scale) -> [Int] {
@@ -334,6 +339,14 @@ final class Engine {
         storedVoices[index] = voice
     }
 
+    func expression(_ route: Route, mask: [Bool]?, beats: Double = 0.25, swing: Double = 0, velocity: Double = 1) {
+        stateLock.lock();defer { stateLock.unlock() }
+        guard let i=storedVoices.firstIndex(where: { $0.route == route }) else { return }
+        if (storedVoices[i].ensembleMask == nil) != (mask == nil) || storedVoices[i].ensembleBeat != max(0.25,beats) { storedVoices[i].ensembleIndex=nil }
+        storedVoices[i].ensembleMask=mask;storedVoices[i].ensembleBeat=max(0.25,beats)
+        storedVoices[i].swing=unit(swing)*0.35;storedVoices[i].velocityScale=unit(velocity)
+    }
+
     func modulate(_ route: Route, kind: MotionTargetKind, value: Double) {
         stateLock.lock(); defer { stateLock.unlock() }
         guard let index = storedVoices.firstIndex(where: { $0.route == route }) else { return }
@@ -355,6 +368,12 @@ final class Engine {
         hits = []
         for index in storedVoices.indices {
             var voice = storedVoices[index]
+            if voice.ensembleMask != nil {
+                if voice.ensembleIndex == nil { voice.ensembleIndex=max(0,Int(ceil(musicalClock.beats/voice.ensembleBeat-0.000001))) }
+                let i=voice.ensembleIndex!
+                let beat=(Double(i)+(i%2 == 1 ? voice.swing : 0))*voice.ensembleBeat
+                voice.next=now+(beat-musicalClock.beats)*60/musicalClock.bpm
+            }
             let chanceActive = decisionConfig.enabled && decisionRoutes.contains(voice.route) && voice.noise?.frozen != true
             var noteChance = decisionConfig
             if let override = voice.coinProbability { noteChance.headsProbability = override }
@@ -366,10 +385,23 @@ final class Engine {
                 for note in notes.sorted() { guard release(voice.route, note: note) else { return false } }
             }
             if now >= voice.next {
-                let skipped = Int((now - voice.next) / voice.interval)
-                voice.next += Double(skipped + 1) * voice.interval
-                voice.step += skipped
-                let hit = voice.ring?.contains(voice.step) ?? true
+                let gridStep: Int
+                if voice.ensembleMask != nil {
+                    let position=musicalClock.beats/voice.ensembleBeat
+                    let base=Int(floor(position+0.000001))
+                    let latest=base%2 == 1 && position+0.000001 < Double(base)+voice.swing ? base-1 : base
+                    gridStep=max(voice.ensembleIndex ?? 0,latest)
+                    voice.step += max(0,gridStep-(voice.ensembleIndex ?? gridStep))
+                    voice.ensembleIndex=gridStep+1
+                    let nextBeat=(Double(gridStep+1)+((gridStep+1)%2 == 1 ? voice.swing : 0))*voice.ensembleBeat
+                    voice.next=now+(nextBeat-musicalClock.beats)*60/musicalClock.bpm
+                } else {
+                    let skipped=Int((now-voice.next)/voice.interval)
+                    voice.next += Double(skipped+1)*voice.interval
+                    voice.step += skipped
+                    gridStep=voice.step
+                }
+                let hit = voice.ensembleMask.map { !$0.isEmpty && $0[gridStep % $0.count] } ?? (voice.ring?.contains(voice.step) ?? true)
                 voice.step += 1
                 let randomHit = Double.random(in: 0..<1, using: &voice.random)
                 let amount = voice.noise.map { $0.frozen ? 0 : $0.rhythm * voice.chaos } ?? 1
@@ -399,6 +431,7 @@ final class Engine {
                         note = nearby.randomElement(using: &voice.pitchRandom) ?? availableNotes.randomElement(using: &voice.pitchRandom)!
                     }
                     if let position = voice.velocityPosition { velocity = 1 + Int(position * 126) }
+                    velocity = max(1,Int(Double(velocity)*voice.velocityScale))
                     var sounding = [note]
                     if let harmony, let data = harmonyVoices[voice.route], data.config.role != .independent {
                         let chordIndex = harmony.index(musicalClock)
@@ -407,7 +440,11 @@ final class Engine {
                             sounding = data.roots[chordIndex].first.map { [$0] } ?? []
                         case .tones:
                             if Double.random(in: 0..<1, using: &voice.pitchRandom) < (voice.harmonicBias ?? data.config.bias) {
-                                sounding = data.tones[chordIndex].randomElement(using: &voice.pitchRandom).map { [$0] } ?? []
+                                let tones=data.tones[chordIndex]
+                                if voice.ensembleMask != nil {
+                                    let previous=voice.previous ?? note
+                                    sounding=tones.min { abs($0-note)*3+abs($0-previous) < abs($1-note)*3+abs($1-previous) }.map { [$0] } ?? []
+                                } else { sounding = tones.randomElement(using: &voice.pitchRandom).map { [$0] } ?? [] }
                             }
                         case .arpeggio:
                             let tones = data.tones[chordIndex]

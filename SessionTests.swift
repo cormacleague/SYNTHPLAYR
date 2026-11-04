@@ -5,6 +5,7 @@ import Foundation
         GenerativeChecks.run()
         StabilityChecks.run()
         LiveTrackChecks.run()
+        try! AlgorhythmChecks.run()
         try! HarmonyChecks.run()
         try! ChanceChecks.run()
         let session = Session()

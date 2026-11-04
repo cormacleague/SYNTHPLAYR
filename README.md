@@ -2,7 +2,9 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.7.2
+## Current milestone: 0.8
+
+**Algorhythm** adds coordinated ensemble roles, musical weather, Blur, slow evolution, weighted action wheels, multi-dice/coin choices, scene journeys, internal space effects and color-derived seeds. Start with **reading → Play**, then open **controls**. See the [0.8 guide and implementation limits](VERSION-0.8.md).
 
 Live track controls: add instruments/drum kits, switch tracks on/off and remove them without restarting playback. See [0.7.2 notes](VERSION-0.7.2.md).
 
@@ -43,7 +45,7 @@ Shader validation needs a Metal-capable session. The test prints SKIP when no de
 
 ## Quick start without hardware
 
-Click **harmony demo**, optionally **+ drum kit**, then **Play**. Internal tracks support up to four voices; separate drum tracks provide independent rhythms and controls. Select an internal instrument in the right-hand sound panel and adjust brightness, envelope, level, and noise mix.
+Click **reading** for an ambient setup, or **groove** and **+ drum kit** for coordinated rhythm, then **Play**. The original **harmony demo** remains available with Algorhythm off. Internal tracks support up to four voices; separate drum tracks provide independent rhythms and controls. Select an internal instrument in the right-hand sound panel and adjust brightness, envelope, level, and noise mix.
 
 ## Hardware setup
 
@@ -59,4 +61,4 @@ Development lives in [cormacleague/SYNTHPLAYR](https://github.com/cormacleague/S
 
 Tracks can be added, enabled, disabled and removed during playback. Turn a track off to change its output, profile or channel, then enable it again; other tracks keep playing. Waves and turn-event application use a 20 Hz control loop; note scheduling runs independently, but this is not sample-accurate DAW automation. Turn catch-up after a long sleep is bounded. Internal audio is lightweight four-voice-per-track synthesis, not an emulation of the hardware.
 
-Theory-weighted progression generation, harmonic tension, microtonal output, Phase8 tuning-aware harmony, independent local turns and deeper nested chance graphs remain future work. Per-note face mappings are separate from the legacy global Roll/Spin palette behavior. See [0.7 notes](VERSION-0.7.md) for precise behavior and limitations.
+0.8 adds lightweight theory-weighted harmony and tension controls. Neural music models, microtonal output, Phase8 tuning-aware harmony, independent local turns and arbitrary nested chance graphs remain future work. Per-note face mappings are separate from the legacy global Roll/Spin palette behavior. See [0.7 notes](VERSION-0.7.md) for precise behavior and limitations.

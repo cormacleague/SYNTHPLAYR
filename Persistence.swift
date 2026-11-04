@@ -8,7 +8,7 @@ struct SessionDocument: Codable {
         var uniqueID: Int32
     }
     var formatVersion = 1
-    var appVersion = "0.7.2"
+    var appVersion = "0.8"
     var snapshot: Session.Snapshot
     var hardwareBindings: [Binding] = []
 
@@ -53,6 +53,7 @@ struct SessionDocument: Codable {
             try check([4,6,8,10,12,20].contains(e.diceSides) && e.dieScales.count == 20, "turn die")
             try check(e.target.map { ids.contains($0) } ?? true, "turn target")
         }
+        if let a=s.algorhythm { try a.validate(trackIDs:ids) }
         let d=s.decision
         try check(normalized([d.headsProbability]) && [4,6,8,10,12,20].contains(d.sides), "coin/die")
         try check(d.faces.count == 20 && !d.faces.contains(.die) && d.degrees.count == 20 && d.degrees.allSatisfy { (0...127).contains($0) }, "die mappings")
@@ -89,7 +90,7 @@ extension Session {
         h.cursor = min(h.cursor,max(0,h.steps.count - 1)); h.anchor = 0
         let snapshot = Snapshot(tracks: savedTracks, bpm: bpm, root: root, scale: scale, seed: seed, chaos: chaos,
             motions: motions, diceSides: diceSides, rollScope: rollScope, rollSource: rollSource, rollOnHit: rollOnHit,
-            masterTrack: masterTrack, turnEvents: turnEvents, harmony: h, decision: decision)
+            masterTrack: masterTrack, turnEvents: turnEvents, harmony: h, decision: decision, algorhythm: algorhythm)
         let document = SessionDocument(snapshot: snapshot, hardwareBindings: bindings)
         try document.validate()
         return document
@@ -111,7 +112,7 @@ extension Session {
         let s=document.snapshot
         capture = Snapshot(tracks: loaded, bpm: s.bpm, root: s.root, scale: s.scale, seed: s.seed, chaos: s.chaos,
             motions: s.motions, diceSides: s.diceSides, rollScope: s.rollScope, rollSource: s.rollSource,
-            rollOnHit: s.rollOnHit, masterTrack: s.masterTrack, turnEvents: s.turnEvents, harmony: s.harmony, decision: s.decision)
+            rollOnHit: s.rollOnHit, masterTrack: s.masterTrack, turnEvents: s.turnEvents, harmony: s.harmony, decision: s.decision, algorhythm: s.algorhythm)
         restore()
         outputs = available
         message = missing == 0 ? "Session loaded. Press Play when ready." : "Session loaded; \(missing) hardware track(s) need output selection."

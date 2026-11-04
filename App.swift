@@ -57,10 +57,16 @@ final class PlaybackDisplay: ObservableObject {
     var seconds = 0.0
     @Published var turns = 0
     @Published var chordIndex = 0
+    @Published var ensembleResult = "Ready"
+    var ensembleWeather = Weather()
+    var ensembleScene = "Home"
+    var ensembleSeconds = 0.0
 }
 
 final class Session: ObservableObject {
     let display = PlaybackDisplay()
+    @Published var algorhythm = AlgorhythmSettings()
+    var ensemble = AlgorhythmRuntime()
     @Published var harmony = HarmonySettings()
     @Published var decision = ChanceConfig()
     @Published var harmonyError = ""
@@ -118,6 +124,7 @@ final class Session: ObservableObject {
         let turnEvents: [TurnEvent]
         let harmony: HarmonySettings
         let decision: ChanceConfig
+        var algorhythm: AlgorhythmSettings? = nil
     }
     @Published var confirmReset = false
     let midi = MIDI()
@@ -207,6 +214,8 @@ final class Session: ObservableObject {
         }
         guard !fault else { return }
         tracks.removeAll { $0.id == id }
+        algorhythm.roles.removeValue(forKey:id)
+        ensemble.parts.removeValue(forKey:id)
         for index in motions.indices {
             motions[index].targets.removeAll { $0.trackID == id }
             if motions[index].trigger == id { motions[index].trigger = nil }
@@ -274,7 +283,7 @@ final class Session: ObservableObject {
     func save() {
         capture = Snapshot(tracks: tracks, bpm: bpm, root: root, scale: scale, seed: seed,
                            chaos: chaos, motions: motions, diceSides: diceSides, rollScope: rollScope,
-                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony, decision: decision)
+                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony, decision: decision, algorhythm: algorhythm)
         message = "Captured settings and random seeds."
     }
 
@@ -300,6 +309,8 @@ final class Session: ObservableObject {
         turnEvents = capture.turnEvents
         harmony = capture.harmony
         decision = capture.decision
+        algorhythm = capture.algorhythm ?? AlgorhythmSettings()
+        ensemble.reset(seed:seed,weather:algorhythm.weather)
         lastHarmonySettings = nil
         if wasRunning { play(tracks, bpm: bpm, root: root, scale: scale) }
         else { message = "Capture restored. Press Play to replay from the beginning." }
@@ -313,7 +324,8 @@ final class Session: ObservableObject {
     func play(_ tracks: [Track], bpm: Double, root: Int, scale: Scale) {
         guard !fault, !running else { return }
         harmony.anchor = 0
-        if harmony.enabled {
+        ensemble.reset(seed:seed,weather:algorhythm.weather)
+        if harmony.enabled && !algorhythm.enabled {
             do { _ = try harmony.plan(key: root, scale: scale) }
             catch { message = error.localizedDescription; return }
         }
@@ -373,6 +385,9 @@ final class Session: ObservableObject {
         display.turns = 0
         turnRandom = PhraseRandom(state: UInt64(clamping: seed) ^ 0x5455524E)
         engine.resetClock(bpm: bpm, turnLength: masterLength, at: start)
+        if algorhythm.enabled { updateMotion(at:0) }
+        else { preview.setEffects(algorhythm.effects) }
+        guard running else { return }
         engine.startClock()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             self?.tick()
@@ -413,6 +428,7 @@ final class Session: ObservableObject {
         }
         processTurns()
         let time = engine.musicalTime
+        let harmony = activeHarmony
         let chord = harmony.index(at: harmony.unit == .turns ? Double(time.turns) : time.beats)
         if display.chordIndex != chord { display.chordIndex = chord }
         handleHits(at: now)
@@ -437,6 +453,11 @@ final class Session: ObservableObject {
     }
 
     func advanceHarmony() {
+        if algorhythm.enabled {
+            guard var h=ensemble.harmony, !h.steps.isEmpty else { return }
+            h.cursor=(h.index(at:engine.musicalTime.beats)+1)%h.steps.count
+            h.anchor=engine.musicalTime.beats;ensemble.harmony=h;applyHarmony();return
+        }
         guard !harmony.steps.isEmpty else { return }
         let time = engine.musicalTime
         let units = harmony.unit == .turns ? Double(time.turns) : time.beats
@@ -447,12 +468,13 @@ final class Session: ObservableObject {
     }
 
     func applyHarmony() {
+        let harmony = activeHarmony
         var configs: [Route: HarmonyVoiceConfig] = [:]
-        for track in tracks where track.enabled {
+        for track in effectiveTracks where track.enabled {
             // Phase8 keeps physical slot assignments. Percussion remains non-harmonic.
             let role = track.profile == .phase8 || (track.usesPreview && track.internalSettings.sound.percussion)
                 ? HarmonyRole.independent : track.harmonyRole
-            configs[track.route] = HarmonyVoiceConfig(role: role, bias: track.chordBias,
+            configs[track.route] = HarmonyVoiceConfig(role: role, bias: algorhythm.enabled ? 0.8 : track.chordBias,
                 low: track.low, high: max(track.low, track.high),
                 maximumNotes: track.usesPreview || track.profile == .matriarch || track.profile == .software ? 4 : 1)
         }
@@ -469,6 +491,7 @@ final class Session: ObservableObject {
     }
 
     var masterLength: Double {
+        if algorhythm.enabled { return 4 }
         let track = tracks.first(where: { $0.id == masterTrack }) ?? tracks.first(where: { $0.enabled }) ?? tracks.first
         return track.map { Double($0.ring.steps) / Double($0.division) } ?? 4
     }
@@ -618,22 +641,28 @@ final class Session: ObservableObject {
 
     func updateMotion(at seconds: Double) {
         guard running, !fault else { return }
+        updateComposition(at: ProcessInfo.processInfo.systemUptime)
+        guard running else { return }
         reconcileTracks(at: ProcessInfo.processInfo.systemUptime)
         guard running else { return }
         applyHarmony()
         engine.installChance(decision, routes: Set(tracks.filter(\.useChance).map(\.route)))
         engine.setClock(bpm: bpm, turnLength: masterLength, at: ProcessInfo.processInfo.systemUptime)
-        for track in tracks where track.enabled {
+        for track in effectiveTracks where track.enabled {
             let pool = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
                                   high: track.high, root: root, scale: scale)
             do {
-                engine.updateMusical(track.route, notes: pool, interval: 60 / bpm / Double(track.division),
+                engine.updateMusical(track.route, notes: pool, interval: 60 / bpm * (algorhythm.enabled && !track.locked && !track.noise.frozen && ensemble.parts[track.id]?.role != .manual ? ensemble.parts[track.id]?.intervalBeats ?? 0.25 : 1 / Double(track.division)),
                                      ring: track.euclidean ? track.ring : nil,
                                      now: ProcessInfo.processInfo.systemUptime)
             }
+            let part = algorhythm.enabled && !track.locked && !track.noise.frozen && ensemble.parts[track.id]?.role != .manual ? ensemble.parts[track.id] : nil
+            engine.expression(track.route,mask:part?.mask,beats:part?.intervalBeats ?? 0.25,
+                swing:part == nil ? 0 : algorhythm.swing,velocity:part == nil ? 1 : 0.5+ensemble.currentWeather.density*0.4)
             engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos, muted: track.muted)
+            if part != nil { engine.modulate(track.route,kind:.chordBias,value:track.chordBias) }
         }
-        var sounds = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.internalSettings) })
+        var sounds = Dictionary(uniqueKeysWithValues: effectiveTracks.map { ($0.id, $0.internalSettings) })
         var controls: [(UUID, UInt8, Int, Int)] = []
         for wave in motions where wave.enabled {
             var runtime = motionRuntime[wave.id] ?? MotionRuntime()
@@ -698,6 +727,7 @@ final class Session: ObservableObject {
         for track in tracks where track.usesPreview {
             _ = preview.send([0xB0 | track.route.channel, panic ? 120 : 123, 0])
         }
+        preview.clearEffects()
         preview.sleepSoon()
         activity.reset()
         if !clean { fault = true }
@@ -745,7 +775,7 @@ struct Player: View {
                 Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 170)
             }
-            Text("generative USB MIDI   /   0.7.2").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.8").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -760,11 +790,12 @@ struct Player: View {
                 GeometryReader { available in
             ScrollView([.horizontal, .vertical]) {
                 VStack(spacing: 18) {
+                    AlgorhythmPanel(session: session, display: session.display)
                     if perform { PerformanceGlobals(session: session) }
                     else { SoundNoisePanel(session: session) }
                     if !perform {
                         ChancePanel(session: session)
-                        HarmonyPanel(session: session, display: session.display)
+                        if !session.algorhythm.enabled { HarmonyPanel(session: session, display: session.display) }
                     }
                     TurnSequencer(session: session, display: session.display)
                     if !perform { TurnsPanel(session: session, display: session.display) }

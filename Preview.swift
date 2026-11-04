@@ -5,7 +5,7 @@ enum InternalSound: String, CaseIterable, Identifiable, Codable {
     case profile = "Profile preview", keys = "Soft keys", bass = "Warm bass", pluck = "Pluck", pad = "Soft pad"
     case chipLead = "Chip pulse", chipBass = "Chip triangle", chipPluck = "Digital pluck"
     case kick = "Kick", snare = "Noise snare", hat = "Closed hat", openHat = "Open hat"
-    case clap = "Noise clap", shaker = "Noise shaker", tom = "Tom", noise = "Filtered noise"
+    case clap = "Noise clap", shaker = "Noise shaker", tom = "Tom", noise = "Filtered noise", pinkNoise = "Pink noise", brownNoise = "Brown noise"
     var id: Self { self }
     var percussion: Bool { [.kick, .snare, .hat, .openHat, .clap, .shaker, .tom].contains(self) }
 }
@@ -23,7 +23,7 @@ struct InternalSettings: Codable {
 
 /// A small sound for each track profile. It previews notes and rhythm, not the hardware's tone.
 struct PreviewPatch {
-    enum Wave { case saw, square, bell, sine, triangle, digital, pad, kick, snare, hat, clap, shaker, tom, noise }
+    enum Wave { case saw, square, bell, sine, triangle, digital, pad, kick, snare, hat, clap, shaker, tom, noise, pink, brown }
     var wave: Wave
     var attack: Double // Seconds to full level.
     var decay: Double // Seconds to fall 60 dB toward `sustain`.
@@ -66,13 +66,15 @@ struct PreviewPatch {
         case .shaker: wave = .shaker
         case .tom: wave = .tom
         case .noise: wave = .noise
+        case .pinkNoise: wave = .pink
+        case .brownNoise: wave = .brown
         }
         let drum = settings.sound.percussion
         let decay = settings.sound == .hat ? 0.04 + settings.decay * 0.25
             : settings.sound == .openHat ? 0.3 + settings.decay * 2 : 0.1 + settings.decay * 2
-        return PreviewPatch(wave: wave, attack: drum ? 0.001 : 0.002 + settings.attack * 1.2,
+        return PreviewPatch(wave: wave, attack: drum ? 0.001 : 0.002 + settings.attack * (settings.sound == .pad || settings.sound == .noise || settings.sound == .pinkNoise || settings.sound == .brownNoise ? 8 : 1.2),
                             decay: decay, sustain: drum || settings.sound == .pluck || settings.sound == .chipPluck ? 0 : 0.55,
-                            release: drum ? 0.1 : 0.03 + settings.release * 1.8,
+                            release: drum ? 0.1 : 0.03 + settings.release * (settings.sound == .pad || settings.sound == .noise || settings.sound == .pinkNoise || settings.sound == .brownNoise ? 12 : 1.8),
                             cutoff: 100 * pow(160, settings.tone), level: settings.level * 0.4,
                             noiseMix: settings.noiseMix, duty: settings.sound == .chipLead ? 0.1 + settings.duty * 0.8 : 0.5)
     }
@@ -116,6 +118,7 @@ private struct SynthVoice {
     private var sampleRate = 48000.0
     private var noiseState: UInt64 = 42
     private var previousNoise = 0.0
+    private var pink1 = 0.0, pink2 = 0.0, pink3 = 0.0, brown = 0.0
     private var noiseMix = 0.5
     private var duty = 0.5
     private var targetGain = 0.0
@@ -212,6 +215,14 @@ private struct SynthVoice {
             sample = bright * pulses * (0.5 + noiseMix) * 1.6
         case .noise:
             sample = noise * (0.3 + noiseMix)
+        case .pink:
+            pink1 = 0.99765*pink1 + noise*0.099046
+            pink2 = 0.963*pink2 + noise*0.2965164
+            pink3 = 0.57*pink3 + noise*1.0526913
+            sample = (pink1+pink2+pink3+noise*0.1848)*0.12*(0.3+noiseMix)
+        case .brown:
+            brown = (brown + noise*0.02)/1.02
+            sample = brown*3.5*(0.3+noiseMix)
 
         case .saw:
             sample = 2 * phase - 1 - blep(phase)
@@ -275,10 +286,25 @@ final class PreviewCore {
     private let voices = UnsafeMutablePointer<SynthVoice>.allocate(capacity: PreviewCore.channels)
     private var noteMaps = [[Int: Int]](repeating: [:], count: PreviewCore.channels)
     private var heldNotes = [Int?](repeating: nil, count: PreviewCore.channels)
+    private var effects = AtmosphereEffects()
+    private var effectsSnapshot = AtmosphereEffects()
+    private var fade = 1.0, fadeSnapshot = 1.0
+    private var resetEffects: UInt64 = 0, observedReset: UInt64 = 0
+    private let atmosphere: AtmosphereDSP
+    func setEffects(_ settings: AtmosphereEffects, fade: Double = 1) {
+        os_unfair_lock_lock(lock)
+        if effects.enabled && !settings.enabled { resetEffects &+= 1 }
+        effects=settings;self.fade=unit(fade)
+        os_unfair_lock_unlock(lock)
+    }
+    func clearEffects() {
+        os_unfair_lock_lock(lock);resetEffects &+= 1;os_unfair_lock_unlock(lock)
+    }
     private var nextSlots = [Int](repeating: 0, count: 16)
 
     init(sampleRate: Double) {
         self.sampleRate = sampleRate
+        atmosphere = AtmosphereDSP(sampleRate:sampleRate)
         lock.initialize(to: os_unfair_lock())
         shared.initialize(repeating: ChannelControl(), count: Self.channels)
         snapshot.initialize(repeating: ChannelControl(), count: Self.channels)
@@ -361,6 +387,8 @@ final class PreviewCore {
     func render(_ output: UnsafeMutablePointer<Float>, frames: Int) {
         if os_unfair_lock_trylock(lock) {
             snapshot.update(from: shared, count: Self.channels)
+            effectsSnapshot=effects;fadeSnapshot=fade
+            if observedReset != resetEffects { atmosphere.clear();observedReset=resetEffects }
             os_unfair_lock_unlock(lock)
         }
         output.update(repeating: 0, count: frames)
@@ -381,7 +409,7 @@ final class PreviewCore {
             }
         }
         for frame in 0..<frames {
-            output[frame] = tanh(output[frame]) // Keeps three loud voices from clipping.
+            output[frame] = Float(atmosphere.sample(Double(tanh(output[frame])),settings:effectsSnapshot,fade:fadeSnapshot))
         }
     }
 }
@@ -406,6 +434,9 @@ final class PreviewSynth {
     func setSound(channel: UInt8, settings: InternalSettings, profile: Profile) {
         core.setSound(channel: channel, settings: settings, profile: profile)
     }
+
+    func setEffects(_ effects: AtmosphereEffects, fade: Double = 1) { core.setEffects(effects,fade:fade) }
+    func clearEffects() { core.clearEffects() }
 
     func send(_ bytes: [UInt8]) -> Bool {
         core.receive(bytes)

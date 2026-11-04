@@ -7,13 +7,13 @@ if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--loopback" ) ]]; then
 fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift Preview.swift EngineTests.swift -o "$tmp/engine-tests"
+swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" Atmosphere.swift Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift Preview.swift EngineTests.swift -o "$tmp/engine-tests"
 "$tmp/engine-tests"
 swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" WaveShader.swift ShaderTests.swift -o "$tmp/shader-tests"
 "$tmp/shader-tests"
-swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -target "$(uname -m)-apple-macosx13.0" -D SYNTHPLAYR_TESTING Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift Preview.swift Theme.swift Vibes.swift GenerativeUI.swift HarmonyUI.swift Persistence.swift PerformanceUI.swift Diagnostics.swift Controls.swift WaveShader.swift Waves.swift App.swift GenerativeTests.swift StabilityTests.swift LiveTrackTests.swift HarmonyTests.swift ChanceTests.swift SessionTests.swift -o "$tmp/session-tests"
+swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -target "$(uname -m)-apple-macosx13.0" -D SYNTHPLAYR_TESTING Atmosphere.swift Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift Preview.swift Theme.swift Vibes.swift GenerativeUI.swift HarmonyUI.swift Persistence.swift Algorhythm.swift Composition.swift AlgorhythmUI.swift PerformanceUI.swift Diagnostics.swift Controls.swift WaveShader.swift Waves.swift App.swift GenerativeTests.swift StabilityTests.swift LiveTrackTests.swift AlgorhythmTests.swift HarmonyTests.swift ChanceTests.swift SessionTests.swift -o "$tmp/session-tests"
 "$tmp/session-tests"
 if [[ "${1:-}" == "--loopback" ]]; then
-    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift MIDITests.swift -o "$tmp/midi-tests"
+    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" Atmosphere.swift Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift MIDITests.swift -o "$tmp/midi-tests"
     "$tmp/midi-tests"
 fi

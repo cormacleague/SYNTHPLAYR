@@ -138,9 +138,9 @@ struct TurnSequencer: View {
         }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
     }
     private func chord(_ turn: Int) -> String {
-        guard session.harmony.enabled, !session.harmony.steps.isEmpty else { return "" }
-        let units = session.harmony.unit == .turns ? Double(turn - 1) : Double(turn - 1) * session.masterLength
-        return session.harmony.steps[session.harmony.index(at: units)].symbol
+        guard session.activeHarmony.enabled, !session.activeHarmony.steps.isEmpty else { return "" }
+        let units = session.activeHarmony.unit == .turns ? Double(turn - 1) : Double(turn - 1) * session.masterLength
+        return session.activeHarmony.steps[session.activeHarmony.index(at: units)].symbol
     }
 }
 
