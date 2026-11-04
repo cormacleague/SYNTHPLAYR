@@ -7,7 +7,7 @@ struct SoundNoisePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("SOUND & NOISE").font(.headline.monospaced())
+                Text("sound & noise").font(.headline.monospaced())
                 Spacer()
                 Button("＋ Internal synth") { session.addInternal(.keys) }
                     .disabled(session.running || session.tracks.count >= Session.maximumTracks)
@@ -16,7 +16,7 @@ struct SoundNoisePanel: View {
             }
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading) {
-                    Text("SOUND").font(.caption.bold())
+                    Text("sound").font(.caption.bold())
                     Picker("Key", selection: $session.root) {
                         ForEach(roots.indices, id: \.self) { Text(roots[$0]).tag($0) }
                     }
@@ -25,9 +25,9 @@ struct SoundNoisePanel: View {
                     }
                     Text("Pitch range and motifs live on each synth. Phase8 uses its eight slots.")
                         .font(.caption).foregroundColor(.secondary)
-                }.frame(maxWidth: .infinity).disabled(session.running || session.fault)
+                }.frame(maxWidth: .infinity).disabled(session.fault)
                 VStack {
-                    Text("ORDER ↔ CHAOS   \(Int(session.chaos * 100))%")
+                    Text("order ↔ chaos   \(Int(session.chaos * 100))%")
                         .font(.caption.monospaced())
                     Slider(value: $session.chaos, in: 0...1).accessibilityLabel("Global randomness")
                     Text("Repeating motif → evolving choices\nStays in scale unless Outside notes is raised.")
@@ -35,13 +35,13 @@ struct SoundNoisePanel: View {
                 }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("NOISE").font(.caption.bold())
+                        Text("noise").font(.caption.bold())
                         Picker("Roll", selection: $session.rollScope) {
                             ForEach(["Pitch", "Rhythm", "Vibes", "All"], id: \.self) { Text($0) }
                         }.frame(width: 160)
                     }
                     HStack {
-                        Stepper("D\(session.diceSides)", value: $session.diceSides, in: 2...20)
+                        DiceSelector(sides: $session.diceSides)
                         Button("⚄ Roll") { session.roll(wheel: false) }
                         Button("Spin") { session.roll(wheel: true) }
                         WheelView(weights: session.tracks.first(where: { !$0.locked && !$0.noise.frozen })?.noise.weights ?? Array(repeating: 1, count: 8),
@@ -101,7 +101,7 @@ struct NoiseEditor: View {
     let fault: Bool
     @LocalState private var expanded = false
     var body: some View {
-        DisclosureGroup("NOISE · \(track.noise.kind.rawValue) · motif & probabilities", isExpanded: $expanded) {
+        DisclosureGroup("noise · \(track.noise.kind.rawValue) · motif & probabilities", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Picker("Pitch generator", selection: $track.noise.kind) {
@@ -157,11 +157,12 @@ struct MotionPanel: View {
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
-                WaveGraph(waves: session.motions, elapsed: session.elapsed, bpm: session.bpm,
-                          values: session.motionValues, runtime: session.motionRuntime)
+                if !session.motions.isEmpty {
+                    LiveWaveGraph(session: session, display: session.display)
+                }
                 ForEach($session.motions) { $wave in
                     let index = session.motions.firstIndex(where: { $0.id == wave.id }) ?? 0
-                    Text("WAVE \(index + 1)").font(.caption.monospaced())
+                    Text("wave \(index + 1)").font(.caption.monospaced())
                         .foregroundColor(Color(hue: Double(index) / 8, saturation: 0.65, brightness: 1))
                     WaveEditor(wave: $wave, tracks: session.tracks, running: session.running,
                                value: session.motionValues[wave.id], remove: { session.motions.removeAll { $0.id == wave.id } })
@@ -172,7 +173,7 @@ struct MotionPanel: View {
                     .font(.caption).foregroundColor(.secondary)
             }.padding(.top, 10)
         } label: {
-            Text("WAVES · \(session.motions.count) modulators").font(.headline.monospaced())
+            Text("waves · \(session.motions.count) modulators").font(.headline.monospaced())
         }.padding(16).background(RoundedRectangle(cornerRadius: 14).fill(Theme.panelBottom.opacity(0.95)))
             .disabled(session.fault)
     }
@@ -323,10 +324,10 @@ struct InternalPanel: View {
     let running: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("INTERNAL · SOUND & NOISE").font(.headline.monospaced())
+            Text("internal · sound & noise").font(.headline.monospaced())
             Picker("Instrument", selection: $track.internalSettings.sound) {
                 ForEach(InternalSound.allCases) { Text($0.rawValue).tag($0) }
-            }.disabled(running)
+            }
             if track.internalSettings.sound != .profile {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                     knob("Brightness", $track.internalSettings.tone)
@@ -348,5 +349,153 @@ struct InternalPanel: View {
     }
     private func knob(_ label: String, _ value: Binding<Double>) -> some View {
         Knob(label: label, value: value, range: 0...1, defaultValue: 0.5, accent: .mint)
+    }
+}
+
+struct LiveWaveGraph: View {
+    let session: Session
+    @ObservedObject var display: PlaybackDisplay
+    var body: some View {
+        WaveGraph(waves: session.motions, elapsed: display.seconds, bpm: session.bpm,
+                  values: display.waveValues, runtime: session.motionRuntime)
+    }
+}
+
+struct TurnsPanel: View {
+    @ObservedObject var session: Session
+    @ObservedObject var display: PlaybackDisplay
+    @LocalState private var expanded = false
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("master ring", selection: $session.masterTrack) {
+                    Text("first enabled synth").tag(Optional<UUID>.none)
+                    ForEach(Array(session.tracks.enumerated()), id: \.element.id) { index, track in
+                        Text("\(index + 1) · \(track.profile.rawValue)").tag(Optional(track.id))
+                    }
+                }.frame(width: 330)
+                ForEach($session.turnEvents) { $event in
+                    HStack {
+                        Toggle("active", isOn: $event.enabled).labelsHidden()
+                        Stepper("every \(event.every)", value: $event.every, in: 1...128).frame(width: 120)
+                        Stepper("offset \(event.offset)", value: $event.offset, in: 0...127).frame(width: 125)
+                        Picker("action", selection: $event.action) {
+                            ForEach(TurnAction.allCases) { Text($0.rawValue).tag($0) }
+                        }.frame(width: 185)
+                        if [.rotate, .motif, .density].contains(event.action) {
+                            Picker("target", selection: $event.target) {
+                                Text("all unlocked").tag(Optional<UUID>.none)
+                                ForEach(Array(session.tracks.enumerated()), id: \.element.id) { index, track in
+                                    Text("\(index + 1) · \(track.profile.rawValue)").tag(Optional(track.id))
+                                }
+                            }.frame(width: 200)
+                        } else if event.action == .scale {
+                            Picker("scale", selection: $event.scale) {
+                                ForEach(Scale.allCases) { Text($0.label).tag($0) }
+                            }.frame(width: 200)
+                        }
+                        if [.density, .chaos, .wavePhase].contains(event.action) {
+                            VStack { Text("value \(Int(event.amount * 100))%"); Slider(value: $event.amount, in: 0...1) }.frame(width: 110)
+                        }
+                        VStack { Text("chance \(Int(event.probability * 100))%"); Slider(value: $event.probability, in: 0...1) }.frame(width: 110)
+                        Button("−") { session.turnEvents.removeAll { $0.id == event.id } }.accessibilityLabel("remove turn event")
+                    }.font(.caption)
+                }
+                Button("＋ turn event") { session.turnEvents.append(TurnEvent()) }.disabled(session.turnEvents.count >= 32)
+                Text("one turn = one master-ring rotation · events run top to bottom; later conflicting values win · changes affect upcoming notes")
+                    .font(.caption).foregroundColor(.secondary)
+                Text(session.turnMessage).font(.caption).foregroundColor(.mint)
+            }.padding(.top, 10)
+        } label: {
+            Text("turns · \(display.turns) completed · \(session.turnEvents.count) events").font(.headline.monospaced())
+        }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
+            .disabled(session.fault)
+    }
+}
+
+struct DiceSelector: View {
+    @Binding var sides: Int
+    @LocalState private var open = false
+    private let choices = [4, 6, 8, 10, 12, 20]
+    var body: some View {
+        HStack(spacing: 4) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 4) {
+                    DiceIcon(sides: sides).frame(width: 35, height: 35)
+                    Text("d\(sides)").font(.caption.monospaced())
+                }
+            }.buttonStyle(.plain)
+                .accessibilityLabel("choose die, d\(sides)")
+                .popover(isPresented: $open) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("choose a die").font(.headline)
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(80)), count: 3), spacing: 12) {
+                            ForEach(choices, id: \.self) { value in
+                                Button { sides = value; open = false } label: {
+                                    VStack {
+                                        DiceIcon(sides: value).frame(width: 48, height: 48)
+                                        Text("d\(value)")
+                                    }.padding(8).background(RoundedRectangle(cornerRadius: 8).fill(value == sides ? Color.teal.opacity(0.3) : Color.black.opacity(0.2)))
+                                }.buttonStyle(.plain).accessibilityLabel("select d\(value)")
+                            }
+                        }
+                    }.padding(16)
+                }
+            VStack(spacing: 0) {
+                Button { shift(1) } label: { Image(systemName: "chevron.up") }
+                    .accessibilityLabel("next die")
+                Button { shift(-1) } label: { Image(systemName: "chevron.down") }
+                    .accessibilityLabel("previous die")
+            }.buttonStyle(.borderless).font(.system(size: 9))
+        }
+    }
+    private func shift(_ delta: Int) {
+        let index = choices.firstIndex(of: sides) ?? 1
+        sides = choices[(index + delta + choices.count) % choices.count]
+    }
+}
+
+struct DiceIcon: View {
+    let sides: Int
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * w, y: y * h) }
+            let outline: [CGPoint]
+            let facets: [[CGPoint]]
+            switch sides {
+            case 4:
+                outline = [p(0.5,0.06),p(0.06,0.88),p(0.94,0.88)]
+                facets = [[p(0.5,0.06),p(0.5,0.6),p(0.06,0.88)],[p(0.5,0.6),p(0.94,0.88)]]
+            case 6:
+                outline = [p(0.5,0.05),p(0.91,0.26),p(0.91,0.73),p(0.5,0.95),p(0.09,0.73),p(0.09,0.26)]
+                facets = [[p(0.09,0.26),p(0.5,0.49),p(0.91,0.26)],[p(0.5,0.49),p(0.5,0.95)]]
+            case 8, 10:
+                outline = [p(0.5,0.04),p(0.95,0.5),p(0.5,0.96),p(0.05,0.5)]
+                facets = sides == 8
+                    ? [[p(0.5,0.04),p(0.5,0.36),p(0.05,0.5)],[p(0.5,0.36),p(0.95,0.5)],[p(0.5,0.36),p(0.5,0.96)]]
+                    : [[p(0.5,0.04),p(0.5,0.25),p(0.05,0.5),p(0.5,0.78),p(0.95,0.5),p(0.5,0.25)],[p(0.5,0.78),p(0.5,0.96)]]
+            case 12:
+                outline = [p(0.3,0.06),p(0.7,0.06),p(0.96,0.36),p(0.84,0.8),p(0.5,0.98),p(0.16,0.8),p(0.04,0.36)]
+                facets = [[p(0.3,0.06),p(0.32,0.33),p(0.68,0.33),p(0.7,0.06)],
+                          [p(0.32,0.33),p(0.23,0.65),p(0.5,0.85),p(0.77,0.65),p(0.68,0.33)],
+                          [p(0.23,0.65),p(0.16,0.8)],[p(0.77,0.65),p(0.84,0.8)]]
+            default:
+                outline = [p(0.5,0.04),p(0.85,0.18),p(0.98,0.53),p(0.8,0.86),p(0.5,0.98),p(0.2,0.86),p(0.02,0.53),p(0.15,0.18)]
+                facets = [[p(0.15,0.18),p(0.5,0.34),p(0.85,0.18)],
+                          [p(0.5,0.04),p(0.5,0.34),p(0.25,0.65),p(0.75,0.65),p(0.5,0.34)],
+                          [p(0.02,0.53),p(0.25,0.65),p(0.2,0.86)],
+                          [p(0.98,0.53),p(0.75,0.65),p(0.8,0.86)],
+                          [p(0.25,0.65),p(0.5,0.98),p(0.75,0.65)]]
+            }
+            var shape = Path(); shape.addLines(outline); shape.closeSubpath()
+            context.fill(shape, with: .linearGradient(Gradient(colors: [.teal.opacity(0.25), .indigo.opacity(0.65)]), startPoint: .zero, endPoint: p(1,1)))
+            context.stroke(shape, with: .color(.white.opacity(0.75)), lineWidth: 1.5)
+            for points in facets {
+                var facet = Path(); facet.addLines(points)
+                context.stroke(facet, with: .color(.white.opacity(0.5)), lineWidth: 1)
+            }
+            context.draw(Text("\(sides)").font(.system(size: min(w,h) * 0.25, weight: .bold)).foregroundColor(.white), at: p(0.5,0.57))
+        }.accessibilityHidden(true)
     }
 }

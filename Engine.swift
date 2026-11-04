@@ -87,10 +87,10 @@ struct Route: Hashable {
 struct Voice {
     let route: Route
     let profile: Profile
-    let notes: [Int]
+    var notes: [Int]
     var density: Double
     var gate: Double
-    let interval: Double
+    var interval: Double
     var next: Double
     var releaseAt = Double.infinity
     var previous: Int?
@@ -170,7 +170,43 @@ final class NoteActivity {
 final class Engine {
     typealias Send = (Route, [UInt8]) -> Bool
     private let send: Send
-    private(set) var voices: [Voice] = []
+    private var storedVoices: [Voice] = []
+    private let stateLock = NSRecursiveLock()
+    private let clockQueue = DispatchQueue(label: "synthplayr.midi.clock", qos: .userInteractive)
+    private var clock: DispatchSourceTimer?
+    private var clockFailed = false
+    private var pendingHits: [Route] = []
+    private var musicalClock = MusicalClock()
+    var musicalTime: MusicalClock { stateLock.lock(); defer { stateLock.unlock() }; return musicalClock }
+    func setClock(bpm: Double, turnLength: Double, at now: Double) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        musicalClock.configure(bpm: bpm, length: turnLength, at: now)
+    }
+    func resetClock(bpm: Double, turnLength: Double, at now: Double) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        musicalClock.reset(at: now, bpm: bpm, length: turnLength)
+    }
+    var voices: [Voice] { stateLock.lock(); defer { stateLock.unlock() }; return storedVoices }
+    var failed: Bool { stateLock.lock(); defer { stateLock.unlock() }; return clockFailed }
+    func takeHits() -> [Route] {
+        stateLock.lock(); defer { stateLock.unlock() }
+        let result = pendingHits; pendingHits = []; return result
+    }
+    func startClock() {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard clock == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: clockQueue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(4), leeway: .microseconds(500))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock(); defer { self.stateLock.unlock() }
+            guard !self.clockFailed else { return }
+            if !self.tick(ProcessInfo.processInfo.systemUptime) { self.clockFailed = true }
+        }
+        clock = timer
+        timer.resume()
+    }
+    deinit { clock?.cancel() }
     private var held: [Route: Int] = [:]
     private(set) var hits: [Route] = []
     private var used: [Route: Profile] = [:]
@@ -178,9 +214,12 @@ final class Engine {
     init(send: @escaping Send) { self.send = send }
 
     func start(_ voices: [Voice]) -> Bool {
-        guard self.voices.isEmpty, held.isEmpty, !voices.isEmpty,
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard self.storedVoices.isEmpty, held.isEmpty, !voices.isEmpty,
               Set(voices.map(\.route)).count == voices.count else { return false }
-        self.voices = voices
+        clockFailed = false
+        pendingHits = []
+        self.storedVoices = voices
         used = Dictionary(uniqueKeysWithValues: voices.map { ($0.route, $0.profile) })
         return true
     }
@@ -193,37 +232,56 @@ final class Engine {
     }
 
     func rotate(_ route: Route, to rotation: Int) {
-        if let index = voices.firstIndex(where: { $0.route == route }) {
-            voices[index].ring?.rotation = rotation
+        stateLock.lock(); defer { stateLock.unlock() }
+        if let index = storedVoices.firstIndex(where: { $0.route == route }) {
+            storedVoices[index].ring?.rotation = rotation
         }
     }
 
     func configure(_ route: Route, density: Double, gate: Double, noise: NoiseSettings, chaos: Double) {
-        guard let index = voices.firstIndex(where: { $0.route == route }) else { return }
-        voices[index].density = unit(density)
-        voices[index].gate = min(0.95, max(0.05, gate))
-        voices[index].noise = noise
-        voices[index].chaos = unit(chaos)
-        voices[index].pitchPosition = nil
-        voices[index].velocityPosition = nil
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard let index = storedVoices.firstIndex(where: { $0.route == route }) else { return }
+        storedVoices[index].density = unit(density)
+        storedVoices[index].gate = min(0.95, max(0.05, gate))
+        storedVoices[index].noise = noise
+        storedVoices[index].chaos = unit(chaos)
+        storedVoices[index].pitchPosition = nil
+        storedVoices[index].velocityPosition = nil
+    }
+
+    func updateMusical(_ route: Route, notes: [Int], interval: Double, ring: Ring?, now: Double) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard interval > 0, let index = storedVoices.firstIndex(where: { $0.route == route }) else { return }
+        var voice = storedVoices[index]
+        if abs(interval - voice.interval) > 0.000001 {
+            let remaining = max(0, min(1, (voice.next - now) / voice.interval))
+            voice.next = now + remaining * interval
+            voice.interval = interval
+        }
+        voice.notes = notes
+        voice.ring = ring
+        storedVoices[index] = voice
     }
 
     func modulate(_ route: Route, kind: MotionTargetKind, value: Double) {
-        guard let index = voices.firstIndex(where: { $0.route == route }) else { return }
+        stateLock.lock(); defer { stateLock.unlock() }
+        guard let index = storedVoices.firstIndex(where: { $0.route == route }) else { return }
         switch kind {
-        case .density: voices[index].density = unit(value)
-        case .gate: voices[index].gate = min(0.95, max(0.05, value))
-        case .pitch: voices[index].pitchPosition = unit(value)
-        case .chaos: voices[index].chaos = unit(value)
-        case .velocity: voices[index].velocityPosition = unit(value)
+        case .density: storedVoices[index].density = unit(value)
+        case .gate: storedVoices[index].gate = min(0.95, max(0.05, value))
+        case .pitch: storedVoices[index].pitchPosition = unit(value)
+        case .chaos: storedVoices[index].chaos = unit(value)
+        case .velocity: storedVoices[index].velocityPosition = unit(value)
         case .vibe, .tone, .attack, .decay, .release, .level, .noise: break
         }
     }
 
     func tick(_ now: Double) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        musicalClock.advance(now)
         hits = []
-        for index in voices.indices {
-            var voice = voices[index]
+        for index in storedVoices.indices {
+            var voice = storedVoices[index]
             if let note = held[voice.route], now >= min(voice.releaseAt, voice.next) {
                 guard release(voice.route, note: note) else { return false }
             }
@@ -237,7 +295,7 @@ final class Engine {
                 let amount = voice.noise.map { $0.frozen ? 0 : $0.rhythm * voice.chaos } ?? 1
                 let orderedHit = Double(((voice.step - 1) * 7) % 16) / 16
                 let threshold = orderedHit * (1 - amount) + randomHit * amount
-                if hit && threshold < voice.density {
+                if hit && !voice.notes.isEmpty && threshold < voice.density {
                     var note: Int
                     var velocity = 88
                     if let settings = voice.noise {
@@ -262,17 +320,21 @@ final class Engine {
                     guard send(voice.route, [0x90 | voice.route.channel, UInt8(note), UInt8(max(1, min(127, velocity)))])
                     else { return false }
                     hits.append(voice.route)
+                    if pendingHits.count < 512 { pendingHits.append(voice.route) }
                     voice.previous = note
                     voice.releaseAt = now + voice.interval * voice.gate
                 }
             }
-            voices[index] = voice
+            storedVoices[index] = voice
         }
         return true
     }
 
     func stop(panic: Bool = false) -> Bool {
-        voices.removeAll()
+        stateLock.lock(); defer { stateLock.unlock() }
+        clock?.cancel(); clock = nil
+        pendingHits = []
+        storedVoices.removeAll()
         var success = true
         for (route, note) in Array(held) {
             if !release(route, note: note) { success = false }
@@ -289,7 +351,8 @@ final class Engine {
 
     // Called only after explicit user confirmation of a hardware reset.
     func clearSession() {
-        voices.removeAll()
+        stateLock.lock(); defer { stateLock.unlock() }
+        storedVoices.removeAll()
         held.removeAll()
         used.removeAll()
     }

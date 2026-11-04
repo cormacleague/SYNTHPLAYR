@@ -119,9 +119,9 @@ struct VibesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("VIBES").font(.system(.headline, design: .monospaced))
+                Text("vibes").font(.system(.headline, design: .monospaced))
                 Spacer()
-                Text("HARDWARE").font(Theme.labelFont).foregroundColor(.secondary)
+                Text("hardware").font(Theme.labelFont).foregroundColor(.secondary)
             }
             Picker("Section", selection: Binding(get: { group }, set: { track.vibeGroup = $0 })) {
                 ForEach(track.profile.vibeGroups, id: \.self) { Text($0).tag($0) }

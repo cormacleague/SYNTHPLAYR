@@ -257,6 +257,7 @@ private struct SynthVoice {
 final class PreviewCore {
     private static let channels = 16
     let sampleRate: Double
+    private let controlLock = NSRecursiveLock()
     private let lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
     private let shared = UnsafeMutablePointer<ChannelControl>.allocate(capacity: PreviewCore.channels)
     private let snapshot = UnsafeMutablePointer<ChannelControl>.allocate(capacity: PreviewCore.channels)
@@ -287,6 +288,7 @@ final class PreviewCore {
     }
 
     func configure(channel: UInt8, profile: Profile, notes: [Int], root: Int, scale: Scale) {
+        controlLock.lock(); defer { controlLock.unlock() }
         let index = Int(channel & 0x0F)
         noteMaps[index] = profile == .phase8
             ? Dictionary(uniqueKeysWithValues: zip(notes, Self.slotPitches(root: root, scale: scale)))
@@ -295,11 +297,13 @@ final class PreviewCore {
     }
 
     func setSound(channel: UInt8, settings: InternalSettings, profile: Profile) {
+        controlLock.lock(); defer { controlLock.unlock() }
         update(Int(channel & 0x0F)) { $0.patch = .internalPatch(settings, profile: profile) }
     }
 
     /// Accepts the same bytes as a hardware route, including Note On with velocity 0 as a release.
     func receive(_ bytes: [UInt8]) {
+        controlLock.lock(); defer { controlLock.unlock() }
         guard bytes.count == 3 else { return }
         let index = Int(bytes[0] & 0x0F)
         let data = Int(bytes[1])

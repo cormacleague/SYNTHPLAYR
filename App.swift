@@ -46,14 +46,27 @@ struct Track: Identifiable {
     }
 }
 
+final class PlaybackDisplay: ObservableObject {
+    @Published var positions: [Route: Int] = [:]
+    @Published var waveValues: [UUID: Double] = [:]
+    var seconds = 0.0
+    @Published var turns = 0
+}
+
 final class Session: ObservableObject {
+    let display = PlaybackDisplay()
     @Published var tracks = [
         Track(.matriarch, density: 0.75, division: 2, previewChannel: 0)
     ]
+    @Published var masterTrack: UUID? = nil
+    @Published var turnEvents: [TurnEvent] = []
+    @Published var turnMessage = "events run at completed master-ring turns"
+    private var handledTurn = 0
+    private var turnRandom = PhraseRandom()
     @Published var chaos = 0.5
     @Published var motions: [MotionWave] = []
-    @Published var motionValues: [UUID: Double] = [:]
-    @Published var elapsed = 0.0
+    var motionValues: [UUID: Double] = [:]
+    var elapsed = 0.0
     @Published var diceSides = 6
     @Published var rollScope = "Pitch"
     @Published var rollResult = "Roll dice or spin the weighted wheel."
@@ -72,7 +85,7 @@ final class Session: ObservableObject {
     @Published var bpm = 108.0
     @Published var root = 0
     @Published var scale = Scale.minor
-    @Published var playheads: [Route: Int] = [:]
+    var playheads: [Route: Int] = [:]
     @Published var seed = Int.random(in: 1...999999)
     @Published var capture: Snapshot?
     struct Snapshot {
@@ -87,6 +100,8 @@ final class Session: ObservableObject {
         let rollScope: String
         let rollSource: UUID?
         let rollOnHit: Bool
+        let masterTrack: UUID?
+        let turnEvents: [TurnEvent]
     }
     @Published var confirmReset = false
     let midi = MIDI()
@@ -151,6 +166,8 @@ final class Session: ObservableObject {
             if motions[index].trigger == id { motions[index].trigger = nil }
         }
         if rollSource == id { rollSource = nil }
+        if masterTrack == id { masterTrack = nil }
+        turnEvents.removeAll { $0.target == id }
         message = tracks.isEmpty ? "Add a synth to start a new setup." : "Synth removed."
     }
 
@@ -201,7 +218,7 @@ final class Session: ObservableObject {
     func save() {
         capture = Snapshot(tracks: tracks, bpm: bpm, root: root, scale: scale, seed: seed,
                            chaos: chaos, motions: motions, diceSides: diceSides, rollScope: rollScope,
-                           rollSource: rollSource, rollOnHit: rollOnHit)
+                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents)
         message = "Captured settings and random seeds."
     }
 
@@ -223,6 +240,8 @@ final class Session: ObservableObject {
         rollScope = capture.rollScope
         rollSource = capture.rollSource
         rollOnHit = capture.rollOnHit
+        masterTrack = capture.masterTrack
+        turnEvents = capture.turnEvents
         if wasRunning { play(tracks, bpm: bpm, root: root, scale: scale) }
         else { message = "Capture restored. Press Play to replay from the beginning." }
     }
@@ -259,7 +278,7 @@ final class Session: ObservableObject {
                                 interval: 60 / bpm / Double(track.division), next: start,
                                 ring: track.euclidean ? track.ring : nil,
                                 random: PhraseRandom(state: UInt64(clamping: seed) &+ UInt64(track.previewChannel)),
-                                pitchRandom: PhraseRandom(state: track.pitchSeed)))
+                                pitchRandom: PhraseRandom(state: track.pitchSeed), noise: track.noise, chaos: chaos))
         }
         if voices.contains(where: { $0.route.endpoint == PreviewSynth.endpoint }), !preview.start() {
             message = "Preview audio could not start. Check the Mac's sound output."
@@ -281,7 +300,12 @@ final class Session: ObservableObject {
         running = true
         message = "Playing \(voices.count) track(s)."
         nextConnectionCheck = start
-        let timer = Timer(timeInterval: 0.004, repeats: true) { [weak self] _ in
+        handledTurn = 0
+        display.turns = 0
+        turnRandom = PhraseRandom(state: UInt64(clamping: seed) ^ 0x5455524E)
+        engine.resetClock(bpm: bpm, turnLength: masterLength, at: start)
+        engine.startClock()
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             self?.tick()
         }
         self.timer = timer
@@ -313,21 +337,22 @@ final class Session: ObservableObject {
             updateMotion(at: elapsed)
             guard running else { return }
         }
-        if !engine.tick(now) {
+        if engine.failed {
             stop(panic: true)
             message = "MIDI send failed. " + message
             return
         }
+        processTurns()
         handleHits(at: now)
         let positions = Dictionary(uniqueKeysWithValues: engine.voices.compactMap { voice -> (Route, Int)? in
             guard let ring = voice.ring, voice.step > 0 else { return nil }
             return (voice.route, (voice.step - 1) % ring.steps)
         })
-        if positions != playheads { playheads = positions }
+        if positions != playheads { playheads = positions; display.positions = positions }
     }
 
     func handleHits(at now: Double) {
-        for route in engine.hits {
+        for route in engine.takeHits() {
             guard let source = self.tracks.first(where: { $0.route == route }) else { continue }
             for wave in motions where wave.enabled && wave.trigger == source.id {
                 motionRuntime[wave.id, default: MotionRuntime()].resetAt = now - transportStart
@@ -337,6 +362,41 @@ final class Session: ObservableObject {
                 roll(wheel: true)
             }
         }
+    }
+
+    var masterLength: Double {
+        let track = tracks.first(where: { $0.id == masterTrack }) ?? tracks.first(where: { $0.enabled }) ?? tracks.first
+        return track.map { Double($0.ring.steps) / Double($0.division) } ?? 4
+    }
+
+    func processTurns() {
+        let completed = engine.musicalTime.turns
+        guard completed > handledTurn else { return }
+        // Bound catch-up after sleep; long-running active sessions process each turn normally.
+        let first = max(handledTurn + 1, completed - 255)
+        for turn in first...completed {
+            for event in turnEvents where event.enabled && event.due(turn) {
+                guard Double.random(in: 0..<1, using: &turnRandom) < event.probability else { continue }
+                let indices = tracks.indices.filter { !tracks[$0].locked && (event.target == nil || tracks[$0].id == event.target) }
+                switch event.action {
+                case .rotate:
+                    for index in indices { rotate(index, to: (tracks[index].ring.rotation + 1) % tracks[index].ring.steps) }
+                case .motif:
+                    for index in indices where !tracks[index].noise.frozen {
+                        tracks[index].noise.motif = (0..<8).map { _ in Int.random(in: 0..<8, using: &turnRandom) }
+                    }
+                case .density:
+                    for index in indices { tracks[index].density = event.amount }
+                case .chaos: chaos = event.amount
+                case .scale: scale = event.scale
+                case .wavePhase:
+                    for index in motions.indices { motions[index].phase = event.amount }
+                }
+                turnMessage = "turn \(turn): \(event.action.rawValue)"
+            }
+        }
+        handledTurn = completed
+        display.turns = completed
     }
 
     func addMotion() {
@@ -385,7 +445,15 @@ final class Session: ObservableObject {
 
     func updateMotion(at seconds: Double) {
         guard running, !fault else { return }
+        engine.setClock(bpm: bpm, turnLength: masterLength, at: ProcessInfo.processInfo.systemUptime)
         for track in tracks where track.enabled {
+            let pool = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
+                                  high: track.high, root: root, scale: scale)
+            do {
+                engine.updateMusical(track.route, notes: pool, interval: 60 / bpm / Double(track.division),
+                                     ring: track.euclidean ? track.ring : nil,
+                                     now: ProcessInfo.processInfo.systemUptime)
+            }
             engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos)
         }
         var sounds = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.internalSettings) })
@@ -425,6 +493,8 @@ final class Session: ObservableObject {
         for track in tracks where track.enabled && track.usesPreview {
             preview.setSound(channel: track.route.channel, settings: sounds[track.id]!, profile: track.profile)
         }
+        display.seconds = seconds
+        if !motions.isEmpty { display.waveValues = motionValues }
         // At most 16 CC messages per 50 ms globally; keep 14-bit pairs together.
         var budget = 16
         if !controls.isEmpty {
@@ -445,6 +515,7 @@ final class Session: ObservableObject {
         timer = nil
         running = false
         playheads = [:]
+        display.positions = [:]
         let clean = engine.stop(panic: panic)
         for track in tracks where track.usesPreview {
             _ = preview.send([0xB0 | track.route.channel, panic ? 120 : 123, 0])
@@ -488,23 +559,24 @@ struct Player: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("SYNTHPLAYR").font(.system(size: 34, weight: .heavy, design: .monospaced))
-            Text("GENERATIVE USB MIDI   /   0.5").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.6").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
                     Button("Refresh Outputs", action: refresh)
                 }
-            }.disabled(session.running || session.fault)
+            }.disabled(session.fault)
             compositionControls
             ScrollView {
                 VStack(spacing: 18) {
                     SoundNoisePanel(session: session)
+                    TurnsPanel(session: session, display: session.display)
                     MotionPanel(session: session)
                     ForEach($session.tracks) { $track in
                         let id = track.id
                         TrackStrip(track: $track, outputs: session.outputs,
                                    running: session.running, activity: session.activity, fault: session.fault,
-                                   playhead: session.playheads[track.route],
+                                   display: session.display,
                                    rotate: { value in
                                        if let index = session.tracks.firstIndex(where: { $0.id == id }) {
                                            session.rotate(index, to: value)

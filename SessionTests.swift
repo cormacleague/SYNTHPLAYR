@@ -3,6 +3,7 @@ import Foundation
 @main struct SessionTests {
     static func main() {
         GenerativeChecks.run()
+        StabilityChecks.run()
         let session = Session()
         precondition(session.tracks.count == 1)
         session.addTrack()

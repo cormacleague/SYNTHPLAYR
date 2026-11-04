@@ -273,7 +273,7 @@ struct TrackStrip: View {
     let activity: NoteActivity
 
     let fault: Bool
-    let playhead: Int?
+    let display: PlaybackDisplay
     let rotate: (Int) -> Void
     let reroll: () -> Void
     let remove: () -> Void
@@ -349,17 +349,17 @@ struct TrackStrip: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("RHYTHM & PITCH").font(.system(.headline, design: .monospaced))
+            Text("rhythm & pitch").font(.system(.headline, design: .monospaced))
             HStack(alignment: .center, spacing: 16) {
-                RingView(ring: track.ring, playhead: track.enabled ? playhead : nil, accent: accent)
+                LiveRingView(ring: track.ring, route: track.route, enabled: track.enabled, accent: accent, display: display)
                     .opacity(track.euclidean ? 1 : 0.25)
                     .accessibilityHidden(!track.euclidean)
                 Knob(label: track.euclidean ? "Hit chance" : "Density", value: $track.density, range: 0...1,
                      defaultValue: 0.5, accent: accent)
-                    .disabled(running || fault)
+                    .disabled(fault)
                 Knob(label: "Gate", value: $track.gate, range: 0.05...0.95,
                      defaultValue: 0.65, accent: accent)
-                    .disabled(running || fault)
+                    .disabled(fault)
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("Step", selection: $track.division) {
                         Text("Quarter").tag(1)
@@ -383,7 +383,7 @@ struct TrackStrip: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .disabled(running || fault)
+                .disabled(fault)
             }
             ringControls
             NoiseEditor(track: $track, fault: fault)
@@ -403,21 +403,21 @@ struct TrackStrip: View {
     private var ringControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-            Toggle("Ring", isOn: $track.euclidean).disabled(running || fault)
+            Toggle("Ring", isOn: $track.euclidean).disabled(fault)
             Stepper("\(track.ring.steps) steps", value: $track.ring.steps, in: 1...32)
                 .onChange(of: track.ring.steps) { steps in
                     track.ring.hits = min(track.ring.hits, steps)
                     rotate(min(track.ring.rotation, steps - 1))
                 }
-                .disabled(running || fault || !track.euclidean)
+                .disabled(fault || !track.euclidean)
             Stepper("\(track.ring.hits) hits", value: $track.ring.hits, in: 0...track.ring.steps)
-                .disabled(running || fault || !track.euclidean)
+                .disabled(fault || !track.euclidean)
             Stepper("Rotate \(track.ring.rotation)", value: Binding(
                 get: { track.ring.rotation }, set: rotate), in: 0...(track.ring.steps - 1))
                 .disabled(fault || !track.euclidean)
             }
             HStack(spacing: 14) {
-            Toggle("Lock", isOn: $track.locked).disabled(running || fault)
+            Toggle("Lock", isOn: $track.locked).disabled(fault)
             Button("Reroll Pitch", action: reroll)
                 .glassButton()
                 .disabled(running || fault || track.locked)
@@ -460,5 +460,16 @@ struct RingView: View {
             context.fill(Path(ellipseIn: dot), with: .color(color))
         }
         context.draw(Text("\(ring.hits)/\(ring.steps)").font(.caption.monospaced()), at: center)
+    }
+}
+
+struct LiveRingView: View {
+    let ring: Ring
+    let route: Route
+    let enabled: Bool
+    let accent: Color
+    @ObservedObject var display: PlaybackDisplay
+    var body: some View {
+        RingView(ring: ring, playhead: enabled ? display.positions[route] : nil, accent: accent)
     }
 }
