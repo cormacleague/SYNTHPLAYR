@@ -60,7 +60,7 @@ struct HarmonyPanel: View {
             let index = min(display.chordIndex, max(0,session.harmony.steps.count - 1))
             Text("harmony · \(session.harmony.enabled && !session.harmony.steps.isEmpty ? session.harmony.steps[index].symbol : "independent")")
                 .font(.headline.monospaced())
-        }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
+        }.padding(12).glassPanel()
             .disabled(session.fault)
     }
     private func applyText() {
@@ -79,6 +79,7 @@ struct HarmonyPanel: View {
 }
 
 struct TurnSequencer: View {
+    @HarmonyState private var expanded = true
     @ObservedObject var session: Session
     @ObservedObject var display: PlaybackDisplay
     @HarmonyState private var selected: Int? = nil
@@ -89,7 +90,10 @@ struct TurnSequencer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("turn sequencer").font(.headline.monospaced())
+                Button { expanded.toggle() } label: {
+                    Label("turn sequencer", systemImage: expanded ? "chevron.down" : "chevron.right")
+                        .font(.headline.monospaced())
+                }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Text(session.running ? "playing turn \(current)" : "next: turn \(current)").font(.caption).foregroundColor(.mint)
                 Spacer()
                 Toggle("follow", isOn: $follow)
@@ -97,6 +101,7 @@ struct TurnSequencer: View {
                 Text("\(first)–\(first + 15)").font(.caption.monospaced())
                 Button("→") { page = (first - 1) / 16 + 1; follow = false }.accessibilityLabel("next sixteen turns")
             }
+            if expanded {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 16), spacing: 6) {
                 ForEach(first..<(first + 16), id: \.self) { turn in
                     let events = session.turnEvents.filter { $0.enabled && $0.due(turn) }
@@ -135,7 +140,8 @@ struct TurnSequencer: View {
             }
             Text("boxes show turns; markers fire at each turn’s end. Chords show the planned progression at turn start; live rolls/edits may change it.")
                 .font(.caption2).foregroundColor(.secondary)
-        }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
+            }
+        }.padding(12).glassPanel()
     }
     private func chord(_ turn: Int) -> String {
         guard session.activeHarmony.enabled, !session.activeHarmony.steps.isEmpty else { return "" }
@@ -190,7 +196,7 @@ struct ChancePanel: View {
                     .font(.caption).foregroundColor(.secondary)
             }.padding(.top,10)
         } label: { Text("note chance · coin → die → musical action").font(.headline.monospaced()) }
-            .padding(12).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
+            .padding(12).glassPanel()
             .disabled(session.fault)
     }
 }

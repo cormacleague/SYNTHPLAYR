@@ -75,7 +75,7 @@ struct AlgorhythmPanel: View {
                 default: effects
                 }
             }
-        }.padding(14).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.97))).disabled(session.fault)
+        }.padding(14).glassPanel().disabled(session.fault)
     }
     private var weather: some View {
         VStack(alignment:.leading,spacing:12) {
@@ -107,7 +107,7 @@ struct AlgorhythmPanel: View {
             }
             ForEach(Array(session.tracks.enumerated()),id:\.element.id) { i,t in
                 HStack {
-                    Text("\(i+1) · \(t.usesPreview ? t.internalSettings.sound.rawValue : t.profile.rawValue)").frame(width:230,alignment:.leading)
+                    Text("\(i+1) · \(t.displayName)").frame(width:230,alignment:.leading)
                     Picker("role",selection:Binding(get:{session.algorhythm.roles[t.id] ?? .auto},set:{session.algorhythm.roles[t.id]=$0})) {
                         ForEach(AmbientRole.allCases) { Text($0.rawValue).tag($0) }
                     }.frame(width:190)

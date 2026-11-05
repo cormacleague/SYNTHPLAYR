@@ -37,6 +37,10 @@ struct GlassGroup<Content: View>: View {
 }
 
 extension View {
+    func glassPanel() -> some View {
+        glassSurface(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
     /// The dark inset behind hardware-style displays.
     func recessed() -> some View {
         background(

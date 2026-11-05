@@ -306,6 +306,23 @@ struct TrackStrip: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(fault)
+            Picker("Sound source", selection: Binding(
+                get: { track.usesPreview },
+                set: { software in
+                    track.destination = software ? PreviewSynth.endpoint : 0
+                    track.vibeValues = [:]
+                })) {
+                Text("Software").tag(true)
+                Text("MIDI").tag(false)
+            }.pickerStyle(.segmented).frame(width: 160, height: 28)
+                .disabled((running && track.enabled) || fault)
+            if track.usesPreview {
+                Picker("Voice", selection: $track.internalSettings.sound) {
+                    ForEach(InternalSound.allCases) { sound in
+                        Text(sound == .profile ? track.displayNameForProfile : sound.rawValue).tag(sound)
+                    }
+                }.labelsHidden().fixedSize().disabled(fault)
+            } else {
             Picker("Profile", selection: Binding(
                 get: { track.profile },
                 set: { profile in
@@ -315,17 +332,18 @@ struct TrackStrip: View {
                     track.low = profile.range.lowerBound
                     track.high = profile.range.upperBound
                 })) {
-                ForEach(Profile.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Profile.allCases) { Text($0 == .software ? "Generic MIDI" : $0.rawValue).tag($0) }
             }
             .labelsHidden()
             .fixedSize()
             .disabled((running && track.enabled) || fault)
+            }
             Spacer()
+            if !track.usesPreview {
             Picker("Output", selection: Binding(
                 get: { track.destination },
                 set: { track.destination = $0; track.vibeValues = [:] })) {
                 Text("Select output").tag(UInt32(0))
-                Text("Preview (built-in synth)").tag(PreviewSynth.endpoint)
                 if !outputs.isEmpty { Divider() }
                 ForEach(outputs) { Text($0.name).tag($0.id) }
             }
@@ -338,6 +356,7 @@ struct TrackStrip: View {
                 .font(.callout.monospacedDigit())
                 .fixedSize()
                 .disabled(track.usesPreview || (running && track.enabled) || fault)
+            }
             Button(action: remove) { Image(systemName: "minus.circle") }
                 .buttonStyle(.plain)
                 .font(.title3)
@@ -345,6 +364,7 @@ struct TrackStrip: View {
                 .accessibilityLabel("Remove synth")
                 .help("Remove this synth. Only this synth’s held notes are released.")
         }
+        .frame(height: 32)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassSurface(Capsule(), tint: track.enabled ? accent.opacity(0.28) : nil)
@@ -409,14 +429,7 @@ struct TrackStrip: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(LinearGradient(colors: [Theme.panelTop, Theme.panelBottom],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.white.opacity(0.1), lineWidth: 1))
-                .shadow(color: .black.opacity(0.5), radius: 8, y: 4)
-        )
+        .glassPanel()
     }
 
     private var ringControls: some View {

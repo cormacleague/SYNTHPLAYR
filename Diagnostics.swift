@@ -31,7 +31,7 @@ struct DiagnosticsPanel: View {
             VStack(alignment:.leading,spacing:8) {
                 Picker("track",selection:$selected) {
                     Text("select track").tag(Optional<UUID>.none)
-                    ForEach(Array(session.tracks.enumerated()),id:\.element.id) { i,t in Text("\(i + 1) · \(t.profile.rawValue)").tag(Optional(t.id)) }
+                    ForEach(Array(session.tracks.enumerated()),id:\.element.id) { i,t in Text("\(i + 1) · \(t.displayName)").tag(Optional(t.id)) }
                 }.labelsHidden().onChange(of: selected) { _ in cc = track?.profile.vibeParameters.first?.cc ?? 0 }
                 Button("test note") {
                     guard var track else { return }

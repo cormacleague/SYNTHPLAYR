@@ -2,12 +2,17 @@ import SwiftUI
 private typealias LocalState<Value> = SwiftUI.State<Value>
 
 struct SoundNoisePanel: View {
+    @LocalState private var expanded = true
     @ObservedObject var session: Session
     private let roots = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("sound & noise").font(.headline.monospaced())
+                Button { expanded.toggle() } label: {
+                    Label("sound & noise", systemImage: expanded ? "chevron.down" : "chevron.right")
+                        .font(.headline.monospaced())
+                }.buttonStyle(.plain)
+                    .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Spacer()
                 Button("harmony demo", action: session.addHarmonyDemo)
                     .disabled(session.running || session.tracks.count > Session.maximumTracks - 3)
@@ -16,6 +21,7 @@ struct SoundNoisePanel: View {
                 Button("＋ Drum kit", action: session.addDrumKit)
                     .disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
             }
+            if expanded {
             HStack(alignment: .top, spacing: 24) {
                 VStack(alignment: .leading) {
                     Text("sound").font(.caption.bold())
@@ -55,7 +61,7 @@ struct SoundNoisePanel: View {
                         Picker("Source", selection: $session.rollSource) {
                             Text("Choose synth").tag(Optional<UUID>.none)
                             ForEach(Array(session.tracks.enumerated()), id: \.element.id) { i, track in
-                                Text("\(i + 1) · \(track.profile.rawValue)").tag(Optional(track.id))
+                                Text("\(i + 1) · \(track.displayName)").tag(Optional(track.id))
                             }
                         }
                     }
@@ -63,7 +69,8 @@ struct SoundNoisePanel: View {
                         .font(.caption2).foregroundColor(.secondary)
                 }.frame(maxWidth: .infinity)
             }
-        }.padding(16).background(RoundedRectangle(cornerRadius: 14).fill(Theme.panelBottom.opacity(0.95)))
+            }
+        }.padding(16).glassPanel()
             .disabled(session.fault)
     }
 }
@@ -176,7 +183,7 @@ struct MotionPanel: View {
             }.padding(.top, 10)
         } label: {
             Text("waves · \(session.motions.count) modulators").font(.headline.monospaced())
-        }.padding(16).background(RoundedRectangle(cornerRadius: 14).fill(Theme.panelBottom.opacity(0.95)))
+        }.padding(16).glassPanel()
             .disabled(session.fault)
     }
 }
@@ -254,7 +261,7 @@ struct WaveEditor: View {
                 Picker("Restart on hit", selection: $wave.trigger) {
                     Text("Free running").tag(Optional<UUID>.none)
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                        Text("\(i + 1) · \(track.profile.rawValue)").tag(Optional(track.id))
+                        Text("\(i + 1) · \(track.displayName)").tag(Optional(track.id))
                     }
                 }.frame(width: 265)
             }
@@ -292,7 +299,7 @@ struct MotionTargetEditor: View {
                 }
             })) {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                    Text("\(i + 1) · \(track.profile.rawValue)").tag(track.id)
+                    Text("\(i + 1) · \(track.displayName)").tag(track.id)
                 }
             }.frame(width: 180).disabled(running)
             Picker("Target", selection: Binding(get: { target.kind }, set: { kind in
@@ -349,7 +356,7 @@ struct InternalPanel: View {
                 Text("Choose an internal instrument for editable sound controls.").font(.caption)
             }
         }.padding(14).frame(width: 290)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Theme.panelBottom.opacity(0.95)))
+            .glassPanel()
     }
     private func knob(_ label: String, _ value: Binding<Double>) -> some View {
         Knob(label: label, value: value, range: 0...1, defaultValue: 0.5, accent: .mint)
@@ -375,7 +382,7 @@ struct TurnsPanel: View {
                 Picker("master ring", selection: $session.masterTrack) {
                     Text("first enabled synth").tag(Optional<UUID>.none)
                     ForEach(Array(session.tracks.enumerated()), id: \.element.id) { index, track in
-                        Text("\(index + 1) · \(track.profile.rawValue)").tag(Optional(track.id))
+                        Text("\(index + 1) · \(track.displayName)").tag(Optional(track.id))
                     }
                 }.frame(width: 330)
                 ForEach($session.turnEvents) { $event in
@@ -391,7 +398,7 @@ struct TurnsPanel: View {
                             Picker("target", selection: $event.target) {
                                 Text("all unlocked").tag(Optional<UUID>.none)
                                 ForEach(Array(session.tracks.enumerated()), id: \.element.id) { index, track in
-                                    Text("\(index + 1) · \(track.profile.rawValue)").tag(Optional(track.id))
+                                    Text("\(index + 1) · \(track.displayName)").tag(Optional(track.id))
                                 }
                             }.frame(width: 200)
                         } else if event.action == .scale {
@@ -422,7 +429,7 @@ struct TurnsPanel: View {
             }.padding(.top, 10)
         } label: {
             Text("turns · \(display.turns) completed · \(session.turnEvents.count) events").font(.headline.monospaced())
-        }.padding(12).background(RoundedRectangle(cornerRadius: 12).fill(Theme.panelBottom.opacity(0.95)))
+        }.padding(12).glassPanel()
             .disabled(session.fault)
     }
 }

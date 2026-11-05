@@ -37,6 +37,20 @@ struct Track: Identifiable, Codable {
         self.division = division
     }
 
+    var displayName: String {
+        guard usesPreview else { return profile == .software ? "Generic MIDI" : profile.rawValue }
+        guard internalSettings.sound == .profile else { return internalSettings.sound.rawValue }
+        return displayNameForProfile
+    }
+
+    var displayNameForProfile: String {
+        switch profile {
+        case .matriarch, .software: return "Saw lead"
+        case .sirin: return "Square bass"
+        case .phase8: return "Resonator bells"
+        }
+    }
+
     var usesPreview: Bool { destination == PreviewSynth.endpoint }
 
     /// Preview tracks ignore the channel stepper and always get their own synth voice.
@@ -341,7 +355,7 @@ final class Session: ObservableObject {
             let notes = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
                                    high: track.high, root: root, scale: scale)
             guard !notes.isEmpty || (harmony.enabled && track.harmonyRole != .independent && track.profile != .phase8) else {
-                message = "\(track.profile.rawValue) needs a valid range containing a scale note."
+                message = "\(track.displayName) needs a valid range containing a scale note."
                 return
             }
             if track.usesPreview {
@@ -775,7 +789,7 @@ struct Player: View {
                 Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 170)
             }
-            Text("generative USB MIDI   /   0.8").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.8.1").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)

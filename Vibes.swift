@@ -166,6 +166,6 @@ struct VibesPanel: View {
         }
         .padding(14)
         .frame(width: 290)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Theme.panelBottom.opacity(0.95)))
+        .glassPanel()
     }
 }

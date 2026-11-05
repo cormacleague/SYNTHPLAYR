@@ -10,7 +10,7 @@ struct ConfigurationSidebar: View {
                 Button("open session",action:session.openSessionFile)
                 ForEach($session.tracks) { $track in
                     VStack(alignment:.leading,spacing:5) {
-                        Text(track.usesPreview ? track.internalSettings.sound.rawValue : track.profile.rawValue).font(.caption.bold())
+                        Text(track.displayName).font(.caption.bold())
                         Picker("output",selection:Binding(get:{track.destination},set:{track.destination=$0;track.vibeValues=[:]})) {
                             Text("select output").tag(UInt32(0))
                             Text("internal synth").tag(PreviewSynth.endpoint)
@@ -22,7 +22,7 @@ struct ConfigurationSidebar: View {
                 DiagnosticsPanel(session: session)
                 Text("turn a track off to edit its routing; other tracks keep playing").font(.caption).foregroundColor(.secondary)
             }.padding(10)
-        }.frame(width:220).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
+        }.frame(width:220).glassPanel()
             .disabled(session.fault)
     }
 }
@@ -34,7 +34,7 @@ struct PerformanceTrack: View {
         HStack(spacing:14) {
             NoteLED(route:track.route,color:Theme.accent(track.profile),running:session.running,activity:session.activity)
             VStack(alignment:.leading) {
-                Text(track.usesPreview ? track.internalSettings.sound.rawValue : track.profile.rawValue).font(.headline)
+                Text(track.displayName).font(.headline)
                 Text(track.harmonyRole.rawValue).font(.caption).foregroundColor(.secondary)
                 Toggle("on",isOn:$track.enabled)
                 Toggle("mute",isOn:$track.muted)
@@ -60,7 +60,7 @@ struct PerformanceTrack: View {
                 }
             }
             Spacer(minLength:0)
-        }.padding(12).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
+        }.padding(12).glassPanel()
             .disabled(session.fault)
     }
 }
@@ -83,7 +83,7 @@ struct PerformanceGlobals: View {
             Button("next chord",action:session.advanceHarmony)
             Text(session.rollResult).font(.caption).foregroundColor(.mint).lineLimit(2)
             Spacer(minLength:0)
-        }.padding(12).background(RoundedRectangle(cornerRadius:12).fill(Theme.panelBottom.opacity(0.95)))
+        }.padding(12).glassPanel()
             .disabled(session.fault)
     }
 }
