@@ -5,8 +5,10 @@ struct VisualizerSettings {
     var style = 0
     var motion = 0.45
     var glow = 0.65
+    var lineWeight = 2.5
     var rings = true, waves = true, dice = true, labels = true
     var controls = true
+    var backgroundOnly = false
 }
 
 extension Session {
@@ -27,27 +29,32 @@ struct VisualizerView: View {
             HStack {
                 Text("S I G N A L   G A R D E N").font(.caption.monospaced()).foregroundColor(.mint)
                 Spacer()
+                Toggle("Background only", isOn: $settings.backgroundOnly).toggleStyle(.button)
                 Text("turn \(display.turns + 1) · \(session.tracks.filter(\.enabled).count) voices").font(.caption.monospaced()).foregroundColor(.secondary)
                 Button(settings.controls ? "Hide visual controls" : "Visual controls") { settings.controls.toggle() }.glassButton()
             }
-            if settings.controls {
+            if settings.controls && !settings.backgroundOnly {
+                VStack(spacing: 10) {
                 HStack(spacing: 14) {
                     Picker("Scene", selection: $settings.style) { Text("Orbits").tag(0); Text("Bloom").tag(1) }.frame(width: 165)
                     ColorPicker("Color", selection: $settings.color, supportsOpacity: false).fixedSize()
                     VStack { Text("Motion").font(.caption); Slider(value: $settings.motion) }.frame(width: 90)
                     VStack { Text("Glow").font(.caption); Slider(value: $settings.glow) }.frame(width: 90)
+                    VStack { Text("Line weight").font(.caption); Slider(value: $settings.lineWeight, in: 1...6).accessibilityLabel("Visualizer line weight") }.frame(width: 110)
+                }
+                HStack(spacing: 14) {
                     Toggle("Rings", isOn: $settings.rings)
                     Toggle("Waves", isOn: $settings.waves)
                     Toggle("Dice", isOn: $settings.dice)
                     Toggle("Labels", isOn: $settings.labels)
                     Button("Reset") { settings = VisualizerSettings() }.glassButton()
+                }
                 }.padding(10).glassPanel()
             }
             GeometryReader { geometry in
                 ZStack {
-                    Color(red: 0.015, green: 0.025, blue: 0.045)
-                    RadialGradient(colors: [settings.color.opacity(0.13), .clear], center: .center,
-                                   startRadius: 0, endRadius: max(1, geometry.size.width * 0.55))
+                    Color.clear
+                    if !settings.backgroundOnly {
                     TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !session.running || reduceMotion)) { _ in
                         Canvas { context, size in
                             draw(context: context, size: size)
@@ -81,10 +88,10 @@ struct VisualizerView: View {
                                 Spacer()
                                 Text("\(session.motions.filter(\.enabled).count) waves · \(session.turnEvents.count) turn events")
                             }
-                        }.font(.caption.monospaced()).foregroundColor(.white.opacity(0.6)).padding(20)
+                        }.font(.caption.monospaced()).foregroundColor(.secondary).padding(20)
                     }
-                }.clipShape(RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(settings.color.opacity(0.18)))
+                    }
+                }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Composition visualizer. Sequencer rings, live wave values and last dice result. No audio input required.")
             }
@@ -114,7 +121,7 @@ struct VisualizerView: View {
                     let p = CGPoint(x: center.x + cos(angle) * radius * 1.3, y: center.y + sin(angle) * radius)
                     if step == 0 { path.move(to: p) } else { path.addLine(to: p) }
                 }
-                context.stroke(path, with: .color(settings.color.opacity(0.2 + value * 0.35)), lineWidth: 1 + settings.glow * 2)
+                context.stroke(path, with: .color(settings.color.opacity(0.45 + value * 0.4)), lineWidth: settings.lineWeight * (0.8 + settings.glow))
             }
         }
         guard settings.rings else { return }
@@ -134,7 +141,7 @@ struct VisualizerView: View {
                 let p = CGPoint(x: center.x + cos(angle) * r * 1.35, y: center.y + sin(angle) * r)
                 if step == 0 { orbit.move(to: p) } else { orbit.addLine(to: p) }
             }
-            context.stroke(orbit, with: .color(color.opacity(alpha * 0.25)), lineWidth: 1)
+            context.stroke(orbit, with: .color(color.opacity(alpha * 0.7)), lineWidth: settings.lineWeight)
             for step in mask.indices {
                 let angle = Double(step) / Double(mask.count) * .pi * 2 + angleOffset
                 let bloom = settings.style == 1 ? 1 + 0.13 * sin(angle * Double(3 + i % 4) + drift) : 1

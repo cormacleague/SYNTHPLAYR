@@ -828,6 +828,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct Player: View {
     @AppState private var sections = VisibleSections()
     @AppState private var showConfiguration = false
+    @AppStorage("synthplayr.appearance") private var appearanceName = AppAppearance.aurora.rawValue
+    private var appearance: AppAppearance { AppAppearance(rawValue: appearanceName) ?? .aurora }
     @AppState private var page = 0
     @AppState private var visualSettings = VisualizerSettings()
     private var perform: Bool { page == 1 }
@@ -843,7 +845,7 @@ struct Player: View {
                 Picker("layout", selection: $page) { Text("edit").tag(0); Text("perform").tag(1); Text("visualize").tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 270)
             }
-            Text("generative USB MIDI   /   0.8.3").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative sound playground   /   0.8.4").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -852,8 +854,8 @@ struct Player: View {
             }.disabled(session.fault)
             if page != 2 { compositionControls }
             HStack(alignment: .top, spacing: 12) {
-                if showConfiguration && page != 2 {
-                    ConfigurationSidebar(sections: $sections, session: session)
+                if showConfiguration {
+                    ConfigurationSidebar(sections: $sections, appearanceName: $appearanceName, session: session)
                 }
                 if page == 2 {
                     VisualizerView(session: session, display: session.display, settings: $visualSettings)
@@ -910,10 +912,12 @@ struct Player: View {
         .padding(22)
         .frame(minWidth: 1160, idealWidth: 1200, minHeight: 590, idealHeight: 720)
         .background {
-            ReactiveBackground(tracks: session.tracks, running: session.running, activity: session.activity)
+            AppearanceBackground(appearance: appearance, tracks: session.tracks, running: session.running, activity: session.activity)
                 .ignoresSafeArea()
         }
-        .preferredColorScheme(.dark)
+        .environment(\.appAppearance, appearance)
+        .tint(appearance == .light ? Color(red: 0.04, green: 0.4, blue: 0.38) : .teal)
+        .preferredColorScheme(appearance == .light ? .light : .dark)
         .onAppear(perform: refresh)
         .alert("Clear the MIDI session?", isPresented: $session.confirmReset) {
             Button("Cancel", role: .cancel) {}

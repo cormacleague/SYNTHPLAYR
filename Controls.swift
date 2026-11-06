@@ -24,7 +24,7 @@ struct Knob: View {
         VStack(spacing: 5) {
             dial
             Text(label.lowercased()).font(Theme.labelFont).foregroundColor(Theme.engraving)
-            Text(displayText ?? percent).font(Theme.labelFont.monospacedDigit()).foregroundColor(.white)
+            Text(displayText ?? percent).font(Theme.labelFont.monospacedDigit()).foregroundColor(.primary)
         }
         .opacity(isEnabled ? 1 : 0.55)
         .accessibilityElement()

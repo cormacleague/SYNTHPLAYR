@@ -8,7 +8,7 @@ struct SessionDocument: Codable {
         var uniqueID: Int32
     }
     var formatVersion = 1
-    var appVersion = "0.8.3"
+    var appVersion = "0.8.4"
     var snapshot: Session.Snapshot
     var hardwareBindings: [Binding] = []
 

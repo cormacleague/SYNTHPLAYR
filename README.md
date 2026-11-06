@@ -2,7 +2,11 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.8.3
+## Current milestone: 0.8.4
+
+0.8.4 adds six visual themes in Configuration → Appearance, collapsible session/routing sections, and a transparent visualizer with Background only mode. Teal remains dominant, with amber accents; Light uses warm amber paper with teal details. See [0.8.4 notes](VERSION-0.8.4.md).
+
+### Previous milestone: 0.8.3
 
 0.8.3 refills partially deleted drum kits without requiring three free slots, displays Beat patterns and their playheads on the circular sequencers, adds weather-linked Blur effects/Waves, adds **Autodice** to the turn sequencer, and introduces the customizable MIDI-aware **Visualize** view. See [0.8.3 notes and testing guide](VERSION-0.8.3.md).
 

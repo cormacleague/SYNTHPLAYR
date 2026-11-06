@@ -31,13 +31,17 @@ struct AddInstrumentButtons: View {
 
 struct ConfigurationSidebar: View {
     @SidebarState private var viewExpanded = true
+    @SidebarState private var appearanceExpanded = true
+    @SidebarState private var sessionExpanded = false
+    @SidebarState private var routingExpanded = false
+    @SidebarState private var collapsedRoutes: Set<UUID> = []
     @Binding var sections: VisibleSections
+    @Binding var appearanceName: String
     @ObservedObject var session: Session
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 Text("configuration").font(.headline.monospaced())
-                MasterMixerPanel(session:session)
                 DisclosureGroup("View",isExpanded:$viewExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle("Algorhythm", isOn: $sections.algorhythm)
@@ -52,11 +56,19 @@ struct ConfigurationSidebar: View {
                         .font(.caption).foregroundColor(.secondary)
                 }
                 }.padding(10).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                Button("save session",action:session.saveSessionFile)
-                Button("open session",action:session.openSessionFile)
+                MasterMixerPanel(session:session)
+                DisclosureGroup("Session", isExpanded: $sessionExpanded) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button("save session",action:session.saveSessionFile)
+                        Button("open session",action:session.openSessionFile)
+                    }
+                }.padding(10).glassPanel()
+                DisclosureGroup("Routing · \(session.tracks.count) voices", isExpanded: $routingExpanded) {
                 ForEach($session.tracks) { $track in
+                    DisclosureGroup(track.displayName, isExpanded: Binding(
+                        get: { !collapsedRoutes.contains(track.id) },
+                        set: { if $0 { collapsedRoutes.remove(track.id) } else { collapsedRoutes.insert(track.id) } })) {
                     VStack(alignment:.leading,spacing:5) {
-                        Text(track.displayName).font(.caption.bold())
                         Picker("output",selection:Binding(get:{track.destination},set:{track.destination=$0;track.vibeValues=[:]})) {
                             Text("select output").tag(UInt32(0))
                             Text("internal synth").tag(PreviewSynth.endpoint)
@@ -65,8 +77,15 @@ struct ConfigurationSidebar: View {
                         Stepper("MIDI ch \(track.channel)",value:$track.channel,in:1...16).disabled(track.usesPreview)
                     }.disabled(session.running && track.enabled).padding(8).background(Color.white.opacity(0.04)).cornerRadius(8)
                 }
-                DiagnosticsPanel(session: session)
+                    }
                 Text("turn a track off to edit its routing; other tracks keep playing").font(.caption).foregroundColor(.secondary)
+                }.padding(10).glassPanel()
+                DiagnosticsPanel(session: session)
+                DisclosureGroup("Appearance", isExpanded: $appearanceExpanded) {
+                    Picker("Theme", selection: $appearanceName) {
+                        ForEach(AppAppearance.allCases) { Text($0.label).tag($0.rawValue) }
+                    }.labelsHidden().accessibilityLabel("Theme")
+                }.padding(10).glassPanel()
             }.padding(10)
         }.frame(width:220).glassPanel()
             .disabled(session.fault)
