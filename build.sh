@@ -15,14 +15,14 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleExecutable</key><string>SYNTHPLAYR</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.2</string>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>0.8.3</string>
+<key>CFBundleVersion</key><string>13</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
 for arch in arm64 x86_64; do
-    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -O -target "$arch-apple-macosx13.0" Beat.swift Mixer.swift MixerUI.swift Atmosphere.swift Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift Preview.swift Theme.swift Vibes.swift GenerativeUI.swift HarmonyUI.swift Persistence.swift Algorhythm.swift Composition.swift AlgorhythmUI.swift PerformanceUI.swift Diagnostics.swift Controls.swift WaveShader.swift Waves.swift App.swift -o "$tmp/$arch"
+    swiftc -module-cache-path "${SYNTHPLAYR_MODULE_CACHE:-$tmp/cache}" -O -target "$arch-apple-macosx13.0" Beat.swift Mixer.swift MixerUI.swift Atmosphere.swift Chance.swift Harmony.swift Generative.swift Turns.swift Engine.swift MIDI.swift Preview.swift Theme.swift Visualizer.swift Vibes.swift GenerativeUI.swift HarmonyUI.swift Persistence.swift Algorhythm.swift Composition.swift AlgorhythmUI.swift PerformanceUI.swift Diagnostics.swift Controls.swift WaveShader.swift Waves.swift App.swift -o "$tmp/$arch"
 done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/SYNTHPLAYR"
 codesign --force --sign - "$app"

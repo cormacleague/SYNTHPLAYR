@@ -170,6 +170,7 @@ struct MotionPanel: View {
                     let index = session.motions.firstIndex(where: { $0.id == wave.id }) ?? 0
                     Text("wave \(index + 1)").font(.caption.monospaced())
                         .foregroundColor(Color(hue: Double(index) / 8, saturation: 0.65, brightness: 1))
+                    Toggle("Follow Blur weather", isOn: Binding(get: { wave.followsBlur ?? false }, set: { wave.followsBlur = $0 }))
                     WaveEditor(wave: $wave, tracks: session.tracks, running: session.running,
                                value: session.motionValues[wave.id], remove: { session.motions.removeAll { $0.id == wave.id } })
                 }
@@ -390,8 +391,8 @@ struct TurnsPanel: View {
                         Picker("action", selection: $event.action) {
                             ForEach(TurnAction.allCases) { Text($0.rawValue).tag($0) }
                         }.frame(width: 185)
-                        if event.action == .rollDice || event.action == .rollScale { DiceSelector(sides: $event.diceSides) }
-                        if [.rotate, .motif, .density].contains(event.action) || event.action.mixTarget != nil {
+                        if event.action.isDice { DiceSelector(sides: $event.diceSides) }
+                        if [.rotate, .motif, .density, .musicalDice].contains(event.action) || event.action.mixTarget != nil {
                             Picker("target", selection: $event.target) {
                                 Text("all unlocked").tag(Optional<UUID>.none)
                                 ForEach(Array(session.tracks.enumerated()), id: \.element.id) { index, track in

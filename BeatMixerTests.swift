@@ -2,6 +2,50 @@ import Foundation
 
 enum BeatMixerChecks {
     static func run() throws {
+        let kitSession = Session()
+        // Repeat deletion/replacement, including a partial kit at the 16-track limit.
+        for _ in 0..<4 {
+            kitSession.addDrumKit()
+            precondition(kitSession.tracks.count == 4)
+            for id in kitSession.tracks.filter({$0.usesPreview}).map(\.id) { kitSession.removeTrack(id) }
+            precondition(kitSession.canAddDrumKit && kitSession.tracks.count == 1)
+        }
+        kitSession.addDrumKit()
+        while kitSession.tracks.count < 16 { kitSession.addTrack() }
+        precondition(!kitSession.canAddDrumKit)
+        let snare = kitSession.tracks.first {$0.internalSettings.sound == .snare}!
+        kitSession.removeTrack(snare.id)
+        precondition(kitSession.canAddDrumKit && kitSession.drumKitSounds == [.snare])
+        kitSession.addDrumKit()
+        precondition(kitSession.tracks.count == 16 && Set(kitSession.tracks.map(\.previewChannel)).count == 16)
+        kitSession.addDrumKit();precondition(kitSession.tracks.count == 16)
+        let creative = Session();creative.addInternal(.pad);creative.addInternal(.keys)
+        creative.tracks[0].locked = true
+        creative.addAutodice()
+        precondition(creative.turnEvents.count == 2 && creative.turnEvents.allSatisfy {$0.action == .musicalDice && $0.target != creative.tracks[0].id})
+        let key = creative.root, scale = creative.scale, pattern = creative.tracks[1].ring
+        for face in 0..<20 {creative.applyMusicalDie(creative.turnEvents[0],face:face)}
+        precondition(creative.root == key && creative.scale == scale && creative.tracks[1].ring.steps == pattern.steps)
+        creative.tracks[1].noise.frozen = true
+        let motif = creative.tracks[1].noise.motif
+        creative.applyMusicalDie(creative.turnEvents[0],face:1)
+        precondition(creative.tracks[1].noise.motif == motif)
+        creative.addBlurWaves()
+        precondition(creative.motions.count == 2 && creative.motions.allSatisfy {$0.followsBlur == true && $0.targets.count == 1})
+        creative.algorhythm.enabled = true
+        creative.updateComposition(at:0)
+        let originalMix = creative.tracks[2].mix
+        precondition(creative.blurMix(creative.tracks[2]).reverb > originalMix.reverb)
+        creative.algorhythm.blurEffectsAmount = 0
+        precondition(creative.blurMix(creative.tracks[2]) == originalMix)
+        creative.algorhythm.blurEffectsAmount = 0.5
+        precondition(creative.blurMix(creative.tracks[1]) == creative.tracks[1].mix)
+        precondition(creative.blurWaveValue(1,wave:creative.motions[0]) < 1)
+        let restored = try SessionDocument.decode(JSONEncoder().encode(creative.document()))
+        precondition(restored.snapshot.motions[0].followsBlur == true && restored.snapshot.turnEvents[0].action == .musicalDice)
+        creative.algorhythm.blurEffectsAmount = .nan
+        do {try creative.document().validate();preconditionFailure("NaN Blur accepted")} catch {}
+        print("PASS: repeated/partial drum kit replacement, slot reuse, Autodice protections, Blur boundaries and persistence")
         var t=Track(.software,density:0.75,division:2,previewChannel:0)
         t.destination=PreviewSynth.endpoint;t.enabled=true;t.internalSettings.sound = .hat
         var b=BeatSettings();b.enabled=true;b.preset = .trap

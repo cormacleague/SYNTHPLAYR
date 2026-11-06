@@ -81,7 +81,7 @@ struct BeatPanel: View {
             HStack {
                 Picker("Rhythm",selection:$session.algorhythm.beatSettings.preset) {ForEach(BeatPreset.allCases) {Text($0.rawValue).tag($0)}}
                 Button("Suggested tempo") {session.bpm=session.algorhythm.beatSettings.preset.suggestedTempo}
-                Button("Add drum kit",action:session.addDrumKit).disabled(session.tracks.count > Session.maximumTracks-3)
+                Button("Add drum kit",action:session.addDrumKit).disabled(!session.canAddDrumKit).help(session.drumKitHelp)
             }
             HStack {
                 MixSlider(label:"Hit chance",value:$session.algorhythm.beatSettings.probability)

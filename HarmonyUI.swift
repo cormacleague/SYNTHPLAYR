@@ -96,6 +96,8 @@ struct TurnSequencer: View {
                 }.buttonStyle(.plain).accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Text(session.running ? "playing turn \(current)" : "next: turn \(current)").font(.caption).foregroundColor(.mint)
                 Spacer()
+                Button("Autodice", action: session.addAutodice).disabled(session.fault || session.turnEvents.count >= 32)
+                    .help("Add up to six repeating musical dice; existing events stay intact. Edit in Turns.")
                 Toggle("follow", isOn: $follow)
                 Button("←") { page = max(0,(first - 1) / 16 - 1); follow = false }.accessibilityLabel("previous sixteen turns")
                 Text("\(first)–\(first + 15)").font(.caption.monospaced())
@@ -109,7 +111,7 @@ struct TurnSequencer: View {
                         VStack(spacing: 5) {
                             Text("\(turn)").font(.caption.monospaced().bold())
                             Text(chord(turn)).font(.system(size: 10, design: .monospaced)).lineLimit(1)
-                            if let die = events.first(where: { $0.action == .rollDice || $0.action == .rollScale }) {
+                            if let die = events.first(where: { $0.action.isDice }) {
                                 DiceIcon(sides: die.diceSides).frame(width: 28,height: 28)
                             } else {
                                 Image(systemName: events.isEmpty ? "minus" : "sparkles").frame(height: 28)
@@ -128,7 +130,7 @@ struct TurnSequencer: View {
                     Text("at end of turn \(turn)").font(.caption.bold())
                     if events.isEmpty { Text("no scheduled events").font(.caption).foregroundColor(.secondary) }
                     ForEach(events) { event in
-                        Text("\(event.action.rawValue)\([.rollDice,.rollScale].contains(event.action) ? " d\(event.diceSides)" : "") · \(Int(event.probability * 100))%")
+                        Text("\(event.action.rawValue)\(event.action.isDice ? " d\(event.diceSides)" : "") · \(Int(event.probability * 100))%")
                             .font(.caption).padding(4).background(Color.white.opacity(0.06)).cornerRadius(4)
                     }
                     Spacer()

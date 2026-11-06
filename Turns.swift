@@ -54,6 +54,8 @@ enum TurnAction: String, CaseIterable, Identifiable, Codable {
         default:return nil
         }
     }
+    case musicalDice = "musical dice"
+    var isDice: Bool { self == .rollDice || self == .rollScale || self == .musicalDice }
     case advanceChord = "advance chord", rollDice = "roll dice", rollScale = "roll scale"
     var id: Self { self }
 }

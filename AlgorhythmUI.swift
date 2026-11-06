@@ -83,6 +83,9 @@ struct AlgorhythmPanel: View {
     private var weather: some View {
         VStack(alignment:.leading,spacing:12) {
             WeatherControls(weather:$session.algorhythm.weather)
+            MixSlider(label:"Blur effects movement",value:$session.algorhythm.blurEffectsAmount)
+            Button("＋ Blur Waves",action:session.addBlurWaves).disabled(session.motions.count >= 8)
+            Text("Weather adds gentle internal filter, pan, space and grain movement. Editable Blur Waves follow weather motion; manual Waves take priority.").font(.caption).foregroundColor(.secondary)
             HStack {
                 ColorPicker("seed color",selection:Binding(get:{
                     let c=session.algorhythm.paletteRGB;return Color(red:c[0],green:c[1],blue:c[2])

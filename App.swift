@@ -110,6 +110,9 @@ final class Session: ObservableObject {
     var elapsed = 0.0
     @Published var diceSides = 6
     @Published var rollScope = "Pitch"
+    @Published var visualDieSides = 6
+    @Published var visualDieFace: Int? = nil
+    @Published var visualRollSerial = 0
     @Published var rollResult = "Roll dice or spin the weighted wheel."
     @Published var wheelResult = 0
     @Published var wheelTurns = 0.0
@@ -218,11 +221,18 @@ final class Session: ObservableObject {
         message = "Added chord pad, root bass and chip arpeggio. Press Play."
     }
 
+    var drumKitSounds: [InternalSound] {
+        let kit: [InternalSound] = [.kick, .snare, .hat]
+        let missing = kit.filter { sound in !tracks.contains { $0.usesPreview && $0.internalSettings.sound == sound } }
+        return missing.isEmpty ? kit : missing
+    }
+    var availableTrackSlots: Int { Self.maximumTracks - tracks.count }
+    var canAddDrumKit: Bool { !fault && availableTrackSlots >= drumKitSounds.count }
+    var drumKitHelp: String { "Adds \(drumKitSounds.count) missing/new drum voices · \(availableTrackSlots) of 16 slots free" }
     func addDrumKit() {
-        guard !fault, tracks.count <= Self.maximumTracks - 3 else { return }
-        addInternal(.kick)
-        addInternal(.snare)
-        addInternal(.hat)
+        guard canAddDrumKit else { message = drumKitHelp; return }
+        let sounds = drumKitSounds
+        for sound in sounds { addInternal(sound) }
     }
 
     func removeTrack(_ id: UUID) {
@@ -236,6 +246,7 @@ final class Session: ObservableObject {
         guard !fault else { return }
         if let track=tracks.first(where: {$0.id==id}) {preview.resetMix(channel:track.previewChannel)}
         tracks.removeAll { $0.id == id }
+        liveOwners = liveOwners.filter { $0.value != id }
         algorhythm.roles.removeValue(forKey:id)
         algorhythm.beatSettings.roles.removeValue(forKey:id)
         ensemble.parts.removeValue(forKey:id)
@@ -455,6 +466,9 @@ final class Session: ObservableObject {
         if display.chordIndex != chord { display.chordIndex = chord }
         handleHits(at: now)
         let positions = Dictionary(uniqueKeysWithValues: engine.voices.compactMap { voice -> (Route, Int)? in
+            if let mask = voice.ensembleMask, !mask.isEmpty, let next = voice.ensembleIndex, next > 0 {
+                return (voice.route, (next - 1) % mask.count)
+            }
             guard let ring = voice.ring, voice.step > 0 else { return nil }
             return (voice.route, (voice.step - 1) % ring.steps)
         })
@@ -541,8 +555,12 @@ final class Session: ObservableObject {
                 case .advanceChord: advanceHarmony()
                 case .rollScale:
                     let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
+                    recordVisualDie(sides: event.diceSides, face: face)
                     scale = event.dieScales[face]
                     rollResult = "turn \(turn): d\(event.diceSides) = \(face + 1) → \(scale.label)"
+                case .musicalDice:
+                    let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
+                    applyMusicalDie(event, face: face)
                 case .rollDice:
                     let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
                     roll(wheel: false, sides: event.diceSides, suppliedOutcome: face)
@@ -577,6 +595,7 @@ final class Session: ObservableObject {
         guard let first = eligible.first else { rollResult = "Unlock or unfreeze a track first."; return }
         let result = suppliedOutcome ?? (wheel ? ChanceState.weighted(tracks[first].noise.weights, random: &chanceRandom)
             : Int.random(in: 0..<sides, using: &chanceRandom))
+        if !wheel { recordVisualDie(sides: sides, face: result) }
         wheelResult = result % 8
         wheelTurns += 1080 + Double(result) * 45
         rollResult = wheel ? "Wheel: degree/slot \(result + 1)" : "d\(sides): \(result + 1)"
@@ -689,16 +708,18 @@ final class Session: ObservableObject {
             engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos, muted: track.muted)
             if part != nil { engine.modulate(track.route,kind:.chordBias,value:track.chordBias) }
         }
-        var mixes = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.mix) })
+        var mixes = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, blurMix($0)) })
         var sounds = Dictionary(uniqueKeysWithValues: effectiveTracks.map { ($0.id, $0.internalSettings) })
         var controls: [(UUID, UInt8, Int, Int)] = []
         for wave in motions where wave.enabled {
             var runtime = motionRuntime[wave.id] ?? MotionRuntime()
-            let value = runtime.sample(wave, elapsed: seconds, bpm: bpm)
+            let sampled = runtime.sample(wave, elapsed: seconds, bpm: bpm)
+            let value = blurWaveValue(sampled, wave: wave)
             motionRuntime[wave.id] = runtime
             motionValues[wave.id] = value
             for target in wave.targets where target.enabled {
                 guard let track = tracks.first(where: { $0.id == target.trackID && $0.enabled }) else { continue }
+                if wave.followsBlur == true && (track.locked || track.noise.frozen) { continue }
                 let mapped = target.map(value)
                 if target.kind == .vibe {
                     guard !track.usesPreview, track.profile == target.profile,
@@ -781,6 +802,15 @@ final class Session: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = Session()
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Use the original artwork for the running Dock tile, rather than the
+        // system's compatibility treatment of legacy bundle icons.
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -798,7 +828,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct Player: View {
     @AppState private var sections = VisibleSections()
     @AppState private var showConfiguration = false
-    @AppState private var perform = false
+    @AppState private var page = 0
+    @AppState private var visualSettings = VisualizerSettings()
+    private var perform: Bool { page == 1 }
     @ObservedObject var session: Session
     private let roots = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"]
 
@@ -808,21 +840,24 @@ struct Player: View {
                 Text("SYNTHPLAYR").font(.system(size: 34, weight: .heavy, design: .monospaced))
                 Spacer()
                 Toggle("configuration", isOn: $showConfiguration).toggleStyle(.button)
-                Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 170)
+                Picker("layout", selection: $page) { Text("edit").tag(0); Text("perform").tag(1); Text("visualize").tag(2) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 270)
             }
-            Text("generative USB MIDI   /   0.8.2").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.8.3").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
                     Button("Refresh Outputs", action: refresh)
                 }
             }.disabled(session.fault)
-            compositionControls
+            if page != 2 { compositionControls }
             HStack(alignment: .top, spacing: 12) {
-                if showConfiguration {
+                if showConfiguration && page != 2 {
                     ConfigurationSidebar(sections: $sections, session: session)
                 }
+                if page == 2 {
+                    VisualizerView(session: session, display: session.display, settings: $visualSettings)
+                } else {
                 GeometryReader { available in
             ScrollView([.horizontal, .vertical]) {
                 VStack(spacing: 18) {
@@ -845,7 +880,7 @@ struct Player: View {
                         } else {
                         TrackStrip(track: $track, outputs: session.outputs,
                                    running: session.running, activity: session.activity, fault: session.fault,
-                                   display: session.display,
+                                   display: session.display, beatMask: session.algorhythm.beatSettings.part(track)?.mask,
                                    rotate: { value in
                                        if let index = session.tracks.firstIndex(where: { $0.id == id }) {
                                            session.rotate(index, to: value)
@@ -867,6 +902,7 @@ struct Player: View {
                 .frame(width: max(1116, available.size.width), alignment: .topLeading)
             }
                 }
+            }
             }
             .frame(minHeight: 340, maxHeight: .infinity)
             TransportBar(session: session)

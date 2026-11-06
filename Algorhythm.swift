@@ -50,6 +50,8 @@ struct AmbientScene: Codable, Identifiable, Equatable {
 }
 struct AlgorhythmSettings: Codable, Equatable {
     var beat: BeatSettings? = nil
+    var blurEffects: Double? = nil
+    var blurEffectsAmount: Double { get { blurEffects ?? 0.35 } set { blurEffects = newValue } }
     var enabled = false
     var paused = false
     var style = EnsembleStyle.ambient
@@ -307,7 +309,7 @@ extension AlgorhythmSettings {
         func unitValues(_ values:[Double]) -> Bool { values.allSatisfy { $0.isFinite && (0...1).contains($0) } }
         let b=beatSettings
         try require(unitValues([b.probability,b.swing]) && b.roles.count <= 16 && b.roles.keys.allSatisfy { trackIDs.contains($0) })
-        try require(unitValues([effects.masterVolume ?? 1]))
+        try require(unitValues([effects.masterVolume ?? 1, blurEffectsAmount]))
         try require(unitValues(weather.values+[depth,correlation,swing,headsProbability,repeatPenalty,paletteAmount]))
         try require(paletteRGB.count == 3 && unitValues(paletteRGB))
         try require([1,2,4,8,16].contains(phraseBars) && periodMinutes.isFinite && (0.25...60).contains(periodMinutes))

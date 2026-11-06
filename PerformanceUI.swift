@@ -20,10 +20,11 @@ struct AddInstrumentButtons: View {
             }.disabled(session.fault || session.tracks.count >= Session.maximumTracks)
             Button(action: session.addDrumKit) {
                 Label("Drum kit", systemImage: "plus.circle.fill")
-            }.disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
+            }.disabled(!session.canAddDrumKit).help(session.drumKitHelp)
             Button(action: session.addTrack) {
                 Label("Add synth", systemImage: "plus.circle.fill")
             }.disabled(session.fault || session.tracks.count >= Session.maximumTracks)
+            Text("\(session.availableTrackSlots) slots free").font(.caption).foregroundColor(.secondary)
         }.controlSize(.large).glassButton()
     }
 }

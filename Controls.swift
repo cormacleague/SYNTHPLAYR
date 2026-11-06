@@ -274,6 +274,7 @@ struct TrackStrip: View {
 
     let fault: Bool
     let display: PlaybackDisplay
+    var beatMask: [Bool]? = nil
     let rotate: (Int) -> Void
     let reroll: () -> Void
     let remove: () -> Void
@@ -386,9 +387,9 @@ struct TrackStrip: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("rhythm & pitch").font(.system(.headline, design: .monospaced))
             HStack(alignment: .center, spacing: 16) {
-                LiveRingView(ring: track.ring, route: track.route, enabled: track.enabled, accent: accent, display: display)
-                    .opacity(track.euclidean ? 1 : 0.25)
-                    .accessibilityHidden(!track.euclidean)
+                LiveRingView(ring: track.ring, route: track.route, enabled: track.enabled, accent: accent, display: display, mask: beatMask)
+                    .opacity(beatMask != nil || track.euclidean ? 1 : 0.25)
+                    .accessibilityHidden(beatMask == nil && !track.euclidean)
                 Knob(label: track.euclidean ? "Hit chance" : "Density", value: $track.density, range: 0...1,
                      defaultValue: 0.5, accent: accent)
                     .disabled(fault)
@@ -434,6 +435,7 @@ struct TrackStrip: View {
                     Text("set Matriarch VOICE MODE to 4; envelopes/filter are shared").font(.caption).foregroundColor(.secondary)
                 }
             }.disabled(fault || track.profile == .phase8 || (track.usesPreview && track.internalSettings.sound.percussion))
+            if let beatMask { Text("Beat pattern · \(beatMask.count) positions · hit chance may skip hits").font(.caption).foregroundColor(.mint) }
             ringControls
             Toggle("mute", isOn: $track.muted).disabled(fault)
             Toggle("use coin / dice chain", isOn: $track.useChance).disabled(fault)
@@ -447,18 +449,18 @@ struct TrackStrip: View {
     private var ringControls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
-            Toggle("Ring", isOn: $track.euclidean).disabled(fault)
+            Toggle(beatMask == nil ? "Ring" : "Stored ring", isOn: $track.euclidean).disabled(fault || beatMask != nil)
             Stepper("\(track.ring.steps) steps", value: $track.ring.steps, in: 1...32)
                 .onChange(of: track.ring.steps) { steps in
                     track.ring.hits = min(track.ring.hits, steps)
                     rotate(min(track.ring.rotation, steps - 1))
                 }
-                .disabled(fault || !track.euclidean)
+                .disabled(fault || beatMask != nil || !track.euclidean)
             Stepper("\(track.ring.hits) hits", value: $track.ring.hits, in: 0...track.ring.steps)
-                .disabled(fault || !track.euclidean)
+                .disabled(fault || beatMask != nil || !track.euclidean)
             Stepper("Rotate \(track.ring.rotation)", value: Binding(
                 get: { track.ring.rotation }, set: rotate), in: 0...(track.ring.steps - 1))
-                .disabled(fault || !track.euclidean)
+                .disabled(fault || beatMask != nil || !track.euclidean)
             }
             HStack(spacing: 14) {
             Toggle("Lock", isOn: $track.locked).disabled(fault)
@@ -476,13 +478,15 @@ struct RingView: View {
     let ring: Ring
     let playhead: Int?
     let accent: Color
+    var mask: [Bool]? = nil
+    private var pattern: [Bool] { mask ?? (0..<ring.steps).map { ring.contains($0) } }
 
     var body: some View {
         Canvas { context, size in
             drawRing(in: context, size: size)
         }
         .frame(width: 98, height: 98)
-        .accessibilityLabel("\(ring.hits) hits over \(ring.steps) steps")
+        .accessibilityLabel("\(pattern.filter { $0 }.count) hits over \(pattern.count) steps")
     }
 
     private func drawRing(in context: GraphicsContext, size: CGSize) {
@@ -491,11 +495,11 @@ struct RingView: View {
         let circle = CGRect(x: center.x - radius, y: center.y - radius,
                             width: radius * 2, height: radius * 2)
         context.stroke(Path(ellipseIn: circle), with: .color(.secondary.opacity(0.35)))
-        for step in 0..<ring.steps {
-            let angle = Double(step) * 2 * Double.pi / Double(ring.steps) - Double.pi / 2
+        for step in pattern.indices {
+            let angle = Double(step) * 2 * Double.pi / Double(pattern.count) - Double.pi / 2
             let point = CGPoint(x: center.x + CGFloat(cos(angle)) * radius,
                                 y: center.y + CGFloat(sin(angle)) * radius)
-            let hit = ring.contains(step)
+            let hit = pattern[step]
             let active = step == playhead
             let diameter: CGFloat = active ? 9 : hit ? 7 : 4
             let dot = CGRect(x: point.x - diameter / 2, y: point.y - diameter / 2,
@@ -503,7 +507,7 @@ struct RingView: View {
             let color: Color = active ? .orange : hit ? accent : .secondary
             context.fill(Path(ellipseIn: dot), with: .color(color))
         }
-        context.draw(Text("\(ring.hits)/\(ring.steps)").font(.caption.monospaced()), at: center)
+        context.draw(Text("\(pattern.filter { $0 }.count)/\(pattern.count)").font(.caption.monospaced()), at: center)
     }
 }
 
@@ -513,7 +517,8 @@ struct LiveRingView: View {
     let enabled: Bool
     let accent: Color
     @ObservedObject var display: PlaybackDisplay
+    var mask: [Bool]? = nil
     var body: some View {
-        RingView(ring: ring, playhead: enabled ? display.positions[route] : nil, accent: accent)
+        RingView(ring: ring, playhead: enabled ? display.positions[route] : nil, accent: accent, mask: mask)
     }
 }

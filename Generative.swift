@@ -118,6 +118,7 @@ struct MotionWave: Identifiable, Codable {
     var trigger: UUID? = nil
     var seed: UInt64 = 1
     var targets: [MotionTarget] = []
+    var followsBlur: Bool? = nil
 
     func cycle(seconds: Double, bpm: Double) -> Double { seconds * (sync ? bpm / 60 / beats : hz) }
     func raw(cycle: Double) -> Double {

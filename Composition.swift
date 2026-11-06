@@ -146,3 +146,84 @@ extension Session {
         message=reading ? "Reading scene added. Slow drift, soft voices and internal space effects." : "Ensemble added. Add a drum kit for a shared groove."
     }
 }
+
+extension Session {
+    func blurMix(_ track: Track) -> TrackMix {
+        var mix = track.mix
+        guard algorhythm.enabled, track.usesPreview, !track.locked, !track.noise.frozen,
+              AlgorhythmRuntime.role(track, config: algorhythm, index: tracks.firstIndex(where: {$0.id == track.id}) ?? 0) != .manual else { return mix }
+        let w = ensemble.currentWeather
+        let amount = algorhythm.blurEffectsAmount
+        let breath = sin(ensemble.seconds / max(8, algorhythm.periodMinutes * 60) * 2 * .pi + Double(track.previewChannel) * 1.73)
+        let percussion = track.internalSettings.sound.percussion
+        let depth = amount * (percussion ? 0.25 : 1)
+        mix.lowpass = unit(mix.lowpass - depth * (w.warmth * 0.2 + w.blur * 0.1))
+        mix.pan = unit(mix.pan + breath * depth * w.motion * 0.2)
+        mix.reverb = unit(mix.reverb + depth * w.space * w.blur * 0.4)
+        mix.delay = unit(mix.delay + depth * w.motion * 0.12)
+        mix.flange = unit(mix.flange + depth * w.motion * 0.12)
+        if !percussion {
+            mix.granular = unit(mix.granular + depth * w.blur * 0.18)
+            mix.grainPosition = unit(mix.grainPosition + breath * depth * w.motion * 0.2)
+        }
+        return mix
+    }
+    func blurWaveValue(_ value: Double, wave: MotionWave) -> Double {
+        guard algorhythm.enabled, wave.followsBlur == true else { return value }
+        return unit(0.5 + (value - 0.5) * (0.15 + 0.85 * ensemble.currentWeather.motion))
+    }
+    func addBlurWaves() {
+        guard !fault else { return }
+        let eligible = tracks.filter { $0.usesPreview && !$0.locked && !$0.noise.frozen && !$0.internalSettings.sound.percussion }
+        guard !eligible.isEmpty else { message = "Add an unlocked internal melodic voice for Blur Waves."; return }
+        for kind in [MotionTargetKind.pan, .lowpass] where motions.count < 8 {
+            var wave = MotionWave()
+            wave.sync = true; wave.beats = kind == .pan ? 64 : 32
+            wave.phase = kind == .pan ? 0 : 0.5; wave.smoothing = 0.8
+            wave.followsBlur = true; wave.seed = UInt64(clamping: seed) &+ UInt64(motions.count)
+            wave.targets = eligible.enumerated().map { i, track in
+                MotionTarget(trackID: track.id, kind: kind, minimum: kind == .pan ? 0.3 : 0.65,
+                             maximum: kind == .pan ? 0.7 : 0.95, inverted: i % 2 == 1)
+            }
+            motions.append(wave)
+        }
+        message = "Added editable Blur Waves. Weather controls their depth while Blur is on."
+    }
+    func addAutodice() {
+        guard !fault else { return }
+        let eligible = tracks.filter { !$0.locked && !$0.noise.frozen }
+        let count = min(6, min(eligible.count, 32 - turnEvents.count))
+        guard count > 0 else { turnMessage = "Make room for events and unlock a voice first."; return }
+        for (i, track) in eligible.prefix(count).enumerated() {
+            let percussion = track.internalSettings.sound.percussion
+            let every = percussion ? 8 : [4,8,16][i % 3]
+            turnEvents.append(TurnEvent(every: every, offset: i % 2 == 0 ? 0 : every / 2,
+                target: track.id, action: .musicalDice, probability: 0.65, diceSides: [4,6,8][i % 3]))
+        }
+        turnMessage = "Added \(count) musical dice: phrase-length repeats, 65% chance, key and rhythm anchors preserved."
+    }
+    func applyMusicalDie(_ event: TurnEvent, face: Int) {
+        recordVisualDie(sides: event.diceSides, face: face)
+        for i in tracks.indices where !tracks[i].locked && !tracks[i].noise.frozen && (event.target == nil || tracks[i].id == event.target) {
+            let percussion = tracks[i].internalSettings.sound.percussion
+            switch face % 6 {
+            case 1 where !percussion:
+                // Scale-degree motion, not chromatic transposition; keep every other motif note.
+                for note in tracks[i].noise.motif.indices where note % 2 == 1 {
+                    tracks[i].noise.motif[note] = (tracks[i].noise.motif[note] + 1) % 8
+                }
+                if ensemble.parts[tracks[i].id] != nil { ensemble.parts[tracks[i].id]?.motif = tracks[i].noise.motif }
+            case 2 where tracks[i].usesPreview:
+                tracks[i].mix.reverb = percussion ? 0.08 : 0.25
+            case 3 where tracks[i].usesPreview:
+                tracks[i].mix.lowpass = percussion ? 0.95 : 0.8
+            case 4 where tracks[i].usesPreview && !percussion:
+                tracks[i].mix.grainPosition = 0.3
+            case 5 where tracks[i].usesPreview:
+                tracks[i].mix.reverb = 0; tracks[i].mix.lowpass = 1
+            default: break // Rest/stay faces deliberately leave space.
+            }
+        }
+        rollResult = "Musical d\(event.diceSides): \(face + 1) · " + ["stay","scale-degree variation","space","soften","grain position","clear space"][face % 6]
+    }
+}
