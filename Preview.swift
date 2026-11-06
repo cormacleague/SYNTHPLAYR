@@ -291,6 +291,20 @@ final class PreviewCore {
     private var fade = 1.0, fadeSnapshot = 1.0
     private var resetEffects: UInt64 = 0, observedReset: UInt64 = 0
     private let atmosphere: AtmosphereDSP
+    private let atmosphereRight: AtmosphereDSP
+    private let mixDSP: [TrackMixDSP]
+    private let mixes = UnsafeMutablePointer<TrackMix>.allocate(capacity:16)
+    private let mixSnapshot = UnsafeMutablePointer<TrackMix>.allocate(capacity:16)
+    private let mixReset = UnsafeMutablePointer<UInt64>.allocate(capacity:16)
+    private let mixObserved = UnsafeMutablePointer<UInt64>.allocate(capacity:16)
+    func resetMix(channel:UInt8) {
+        os_unfair_lock_lock(lock)
+        let i=Int(channel & 15);mixReset[i] &+= 1;mixes[i]=TrackMix();mixes[i].level=0
+        os_unfair_lock_unlock(lock)
+    }
+    func setMix(channel:UInt8, mix:TrackMix) {
+        os_unfair_lock_lock(lock);mixes[Int(channel & 15)]=mix;os_unfair_lock_unlock(lock)
+    }
     func setEffects(_ settings: AtmosphereEffects, fade: Double = 1) {
         os_unfair_lock_lock(lock)
         if effects.enabled && !settings.enabled { resetEffects &+= 1 }
@@ -305,6 +319,10 @@ final class PreviewCore {
     init(sampleRate: Double) {
         self.sampleRate = sampleRate
         atmosphere = AtmosphereDSP(sampleRate:sampleRate)
+        atmosphereRight = AtmosphereDSP(sampleRate:sampleRate)
+        mixDSP=(0..<16).map { _ in TrackMixDSP(rate:sampleRate) }
+        mixes.initialize(repeating:TrackMix(),count:16);mixSnapshot.initialize(repeating:TrackMix(),count:16)
+        mixReset.initialize(repeating:0,count:16);mixObserved.initialize(repeating:0,count:16)
         lock.initialize(to: os_unfair_lock())
         shared.initialize(repeating: ChannelControl(), count: Self.channels)
         snapshot.initialize(repeating: ChannelControl(), count: Self.channels)
@@ -315,7 +333,7 @@ final class PreviewCore {
         lock.deallocate()
         shared.deallocate()
         snapshot.deallocate()
-        voices.deallocate()
+        voices.deallocate();mixes.deallocate();mixSnapshot.deallocate();mixReset.deallocate();mixObserved.deallocate()
     }
 
     /// Phase8 notes trigger resonator slots rather than pitches, so the preview plays the
@@ -384,11 +402,13 @@ final class PreviewCore {
 
     /// Real-time safe: no allocation, and it never waits for the main thread. If the lock is
     /// busy, this buffer keeps the previous state and the next buffer picks up the change.
-    func render(_ output: UnsafeMutablePointer<Float>, frames: Int) {
+    func render(_ output: UnsafeMutablePointer<Float>, frames: Int, right: UnsafeMutablePointer<Float>? = nil) {
         if os_unfair_lock_trylock(lock) {
             snapshot.update(from: shared, count: Self.channels)
             effectsSnapshot=effects;fadeSnapshot=fade
-            if observedReset != resetEffects { atmosphere.clear();observedReset=resetEffects }
+            mixSnapshot.update(from:mixes,count:16)
+            for i in 0..<16 where mixReset[i] != mixObserved[i] {mixDSP[i].clear();mixObserved[i]=mixReset[i]}
+            if observedReset != resetEffects { atmosphere.clear();atmosphereRight.clear();for dsp in mixDSP {dsp.clear()};observedReset=resetEffects }
             os_unfair_lock_unlock(lock)
         }
         output.update(repeating: 0, count: frames)
@@ -403,13 +423,22 @@ final class PreviewCore {
             } else if !snapshot[index].gate {
                 voices[index].release()
             }
-            guard voices[index].stage != .idle else { continue }
-            for frame in 0..<frames {
-                output[frame] += Float(voices[index].nextSample())
-            }
         }
         for frame in 0..<frames {
-            output[frame] = Float(atmosphere.sample(Double(tanh(output[frame])),settings:effectsSnapshot,fade:fadeSnapshot))
+            var left=0.0, r=0.0
+            for track in 0..<16 {
+                var dry=0.0
+                for slot in 0..<4 where voices[track*4+slot].stage != .idle { dry+=voices[track*4+slot].nextSample() }
+                let mix=mixSnapshot[track]
+                let x=mixDSP[track].sample(dry,mix:mix)
+                left+=x*cos(mix.pan*Double.pi/2);r+=x*sin(mix.pan*Double.pi/2)
+            }
+            if let right {
+                output[frame]=Float(atmosphere.sample(tanh(left),settings:effectsSnapshot,fade:fadeSnapshot))
+                right[frame]=Float(atmosphereRight.sample(tanh(r),settings:effectsSnapshot,fade:fadeSnapshot))
+            } else {
+                output[frame]=Float(atmosphere.sample(tanh((left+r)*0.70710678),settings:effectsSnapshot,fade:fadeSnapshot))
+            }
         }
     }
 }
@@ -437,6 +466,8 @@ final class PreviewSynth {
 
     func setEffects(_ effects: AtmosphereEffects, fade: Double = 1) { core.setEffects(effects,fade:fade) }
     func clearEffects() { core.clearEffects() }
+    func setMix(channel:UInt8,mix:TrackMix) {core.setMix(channel:channel,mix:mix)}
+    func resetMix(channel:UInt8) {core.resetMix(channel:channel)}
 
     func send(_ bytes: [UInt8]) -> Bool {
         core.receive(bytes)
@@ -451,7 +482,7 @@ final class PreviewSynth {
         let engine = AVAudioEngine()
         // Connecting to an output with no device raises an exception instead of returning an error.
         guard engine.outputNode.outputFormat(forBus: 0).sampleRate > 0,
-              let format = AVAudioFormat(standardFormatWithSampleRate: core.sampleRate, channels: 1)
+              let format = AVAudioFormat(standardFormatWithSampleRate: core.sampleRate, channels: 2)
         else {
             failed = true
             return false
@@ -459,7 +490,7 @@ final class PreviewSynth {
         let source = AVAudioSourceNode(format: format) { [core] _, _, frames, buffers in
             let list = UnsafeMutableAudioBufferListPointer(buffers)
             if let output = list[0].mData?.assumingMemoryBound(to: Float.self) {
-                core.render(output, frames: Int(frames))
+                core.render(output, frames: Int(frames), right: list.count > 1 ? list[1].mData?.assumingMemoryBound(to:Float.self) : nil)
             }
             return noErr
         }

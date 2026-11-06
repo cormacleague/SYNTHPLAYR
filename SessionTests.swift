@@ -2,12 +2,30 @@ import Foundation
 
 @main struct SessionTests {
     static func main() {
+        try! BeatMixerChecks.run()
         GenerativeChecks.run()
         StabilityChecks.run()
         LiveTrackChecks.run()
         try! AlgorhythmChecks.run()
         try! HarmonyChecks.run()
         try! ChanceChecks.run()
+        var switching = Track(.sirin, density: 0.75, division: 2, previewChannel: 7)
+        switching.destination = 123
+        switching.channel = 4
+        switching.internalSettings.sound = .pad
+        let switchingID = switching.id
+        switching.selectSoftware(true)
+        precondition(switching.usesPreview && switching.displayName == "Soft pad")
+        precondition(switching.route.channel == 7 && switching.id == switchingID)
+        switching.selectSoftware(false)
+        precondition(!switching.usesPreview && switching.destination == 0)
+        precondition(switching.profile == .sirin && switching.channel == 4 && switching.id == switchingID)
+        switching.destination = 456
+        switching.selectSoftware(false)
+        precondition(switching.destination == 456) // Re-selecting MIDI must not clear its output.
+        switching.selectSoftware(true)
+        precondition(switching.internalSettings.sound == .pad)
+        print("PASS: same-track Software/MIDI transitions, voice preservation and idempotent selection")
         let session = Session()
         precondition(session.tracks.count == 1)
         session.addTrack()

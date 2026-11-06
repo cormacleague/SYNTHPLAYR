@@ -43,6 +43,17 @@ struct MusicalClock {
 enum TurnAction: String, CaseIterable, Identifiable, Codable {
     case rotate = "rotate rhythm", motif = "roll motif", density = "set hit chance"
     case chaos = "set randomness", scale = "select scale", wavePhase = "shift wave phase"
+    case mixLevel = "mixer level", pan = "mixer pan", lowpass = "low-pass cutoff", highpass = "high-pass cutoff"
+    case drive = "drive", reverb = "reverb mix", delay = "delay mix", flange = "flanger mix", crush = "crusher mix"
+    case granular = "granular mix", grainSize = "grain size", grainPitch = "grain pitch", grainPosition = "grain position"
+    var mixTarget: MotionTargetKind? {
+        switch self {
+        case .mixLevel:return .mixLevel;case .pan:return .pan;case .lowpass:return .lowpass;case .highpass:return .highpass
+        case .drive:return .drive;case .reverb:return .reverb;case .delay:return .delay;case .flange:return .flange;case .crush:return .crush
+        case .granular:return .granular;case .grainSize:return .grainSize;case .grainPitch:return .grainPitch;case .grainPosition:return .grainPosition
+        default:return nil
+        }
+    }
     case advanceChord = "advance chord", rollDice = "roll dice", rollScale = "roll scale"
     var id: Self { self }
 }

@@ -16,10 +16,7 @@ struct SoundNoisePanel: View {
                 Spacer()
                 Button("harmony demo", action: session.addHarmonyDemo)
                     .disabled(session.running || session.tracks.count > Session.maximumTracks - 3)
-                Button("＋ Internal synth") { session.addInternal(.keys) }
-                    .disabled(session.fault || session.tracks.count >= Session.maximumTracks)
-                Button("＋ Drum kit", action: session.addDrumKit)
-                    .disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
+                AddInstrumentButtons(session: session)
             }
             if expanded {
             HStack(alignment: .top, spacing: 24) {
@@ -394,7 +391,7 @@ struct TurnsPanel: View {
                             ForEach(TurnAction.allCases) { Text($0.rawValue).tag($0) }
                         }.frame(width: 185)
                         if event.action == .rollDice || event.action == .rollScale { DiceSelector(sides: $event.diceSides) }
-                        if [.rotate, .motif, .density].contains(event.action) {
+                        if [.rotate, .motif, .density].contains(event.action) || event.action.mixTarget != nil {
                             Picker("target", selection: $event.target) {
                                 Text("all unlocked").tag(Optional<UUID>.none)
                                 ForEach(Array(session.tracks.enumerated()), id: \.element.id) { index, track in
@@ -406,7 +403,7 @@ struct TurnsPanel: View {
                                 ForEach(Scale.allCases) { Text($0.label).tag($0) }
                             }.frame(width: 200)
                         }
-                        if [.density, .chaos, .wavePhase].contains(event.action) {
+                        if [.density, .chaos, .wavePhase].contains(event.action) || event.action.mixTarget != nil {
                             VStack { Text("value \(Int(event.amount * 100))%"); Slider(value: $event.amount, in: 0...1) }.frame(width: 110)
                         }
                         VStack { Text("chance \(Int(event.probability * 100))%"); Slider(value: $event.probability, in: 0...1) }.frame(width: 110)

@@ -26,6 +26,7 @@ struct Track: Identifiable, Codable {
     var harmonyRole = HarmonyRole.independent
     var chordBias = 0.8
     var useChance = false
+    var mixer: TrackMix? = nil
     var muted = false
 
     init(_ profile: Profile, density: Double, division: Int, previewChannel: UInt8) {
@@ -49,6 +50,12 @@ struct Track: Identifiable, Codable {
         case .sirin: return "Square bass"
         case .phase8: return "Resonator bells"
         }
+    }
+
+    mutating func selectSoftware(_ software: Bool) {
+        guard software != usesPreview else { return }
+        destination = software ? PreviewSynth.endpoint : 0
+        vibeValues = [:]
     }
 
     var usesPreview: Bool { destination == PreviewSynth.endpoint }
@@ -227,8 +234,10 @@ final class Session: ObservableObject {
             guard engine.reconcile(remaining) else { stop(panic: true); return }
         }
         guard !fault else { return }
+        if let track=tracks.first(where: {$0.id==id}) {preview.resetMix(channel:track.previewChannel)}
         tracks.removeAll { $0.id == id }
         algorhythm.roles.removeValue(forKey:id)
+        algorhythm.beatSettings.roles.removeValue(forKey:id)
         ensemble.parts.removeValue(forKey:id)
         for index in motions.indices {
             motions[index].targets.removeAll { $0.trackID == id }
@@ -399,8 +408,7 @@ final class Session: ObservableObject {
         display.turns = 0
         turnRandom = PhraseRandom(state: UInt64(clamping: seed) ^ 0x5455524E)
         engine.resetClock(bpm: bpm, turnLength: masterLength, at: start)
-        if algorhythm.enabled { updateMotion(at:0) }
-        else { preview.setEffects(algorhythm.effects) }
+        updateMotion(at:0)
         guard running else { return }
         engine.startClock()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
@@ -538,6 +546,10 @@ final class Session: ObservableObject {
                 case .rollDice:
                     let face = Int.random(in: 0..<event.diceSides, using: &turnRandom)
                     roll(wheel: false, sides: event.diceSides, suppliedOutcome: face)
+                case .mixLevel, .pan, .lowpass, .highpass, .drive, .reverb, .delay, .flange, .crush, .granular, .grainSize, .grainPitch, .grainPosition:
+                    if let kind=event.action.mixTarget {
+                        for index in indices where tracks[index].usesPreview { tracks[index].mix.modulate(kind,value:event.amount) }
+                    }
                 case .wavePhase:
                     for index in motions.indices { motions[index].phase = event.amount }
                 }
@@ -666,16 +678,18 @@ final class Session: ObservableObject {
             let pool = Voice.pool(track.profile, transposed: track.transpose, low: track.low,
                                   high: track.high, root: root, scale: scale)
             do {
-                engine.updateMusical(track.route, notes: pool, interval: 60 / bpm * (algorhythm.enabled && !track.locked && !track.noise.frozen && ensemble.parts[track.id]?.role != .manual ? ensemble.parts[track.id]?.intervalBeats ?? 0.25 : 1 / Double(track.division)),
+                engine.updateMusical(track.route, notes: pool, interval: 60 / bpm * (rhythmPart(track)?.intervalBeats ?? (1 / Double(track.division))),
                                      ring: track.euclidean ? track.ring : nil,
                                      now: ProcessInfo.processInfo.systemUptime)
             }
-            let part = algorhythm.enabled && !track.locked && !track.noise.frozen && ensemble.parts[track.id]?.role != .manual ? ensemble.parts[track.id] : nil
+            let part = rhythmPart(track)
+            let beat = algorhythm.beatSettings.part(track) != nil
             engine.expression(track.route,mask:part?.mask,beats:part?.intervalBeats ?? 0.25,
-                swing:part == nil ? 0 : algorhythm.swing,velocity:part == nil ? 1 : 0.5+ensemble.currentWeather.density*0.4)
+                swing:beat ? (algorhythm.beatSettings.preset == .trap ? 0 : algorhythm.beatSettings.swing) : part == nil ? 0 : algorhythm.swing,velocity:beat || part == nil ? 1 : 0.5+ensemble.currentWeather.density*0.4)
             engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos, muted: track.muted)
             if part != nil { engine.modulate(track.route,kind:.chordBias,value:track.chordBias) }
         }
+        var mixes = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.mix) })
         var sounds = Dictionary(uniqueKeysWithValues: effectiveTracks.map { ($0.id, $0.internalSettings) })
         var controls: [(UUID, UInt8, Int, Int)] = []
         for wave in motions where wave.enabled {
@@ -696,6 +710,7 @@ final class Session: ObservableObject {
                     }
                 } else {
                     if track.usesPreview {
+                        mixes[track.id]?.modulate(target.kind,value:mapped)
                         switch target.kind {
                         case .tone: sounds[track.id]?.tone = mapped
                         case .attack: sounds[track.id]?.attack = mapped
@@ -710,6 +725,12 @@ final class Session: ObservableObject {
                     engine.modulate(track.route, kind: target.kind, value: mapped)
                 }
             }
+        }
+        let hasSolo=tracks.contains { $0.enabled && $0.usesPreview && $0.mix.solo }
+        for track in tracks {
+            var mix=mixes[track.id] ?? track.mix
+            if !track.usesPreview || !track.enabled || track.muted || (hasSolo && !track.mix.solo) {mix.level=0}
+            preview.setMix(channel:track.previewChannel,mix:mix)
         }
         for track in tracks where track.enabled && track.usesPreview {
             preview.setSound(channel: track.route.channel, settings: sounds[track.id]!, profile: track.profile)
@@ -775,6 +796,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 struct Player: View {
+    @AppState private var sections = VisibleSections()
     @AppState private var showConfiguration = false
     @AppState private var perform = false
     @ObservedObject var session: Session
@@ -789,7 +811,7 @@ struct Player: View {
                 Picker("layout", selection: $perform) { Text("edit").tag(false); Text("perform").tag(true) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 170)
             }
-            Text("generative USB MIDI   /   0.8.1").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative USB MIDI   /   0.8.2").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -799,21 +821,23 @@ struct Player: View {
             compositionControls
             HStack(alignment: .top, spacing: 12) {
                 if showConfiguration {
-                    ConfigurationSidebar(session: session)
+                    ConfigurationSidebar(sections: $sections, session: session)
                 }
                 GeometryReader { available in
             ScrollView([.horizontal, .vertical]) {
                 VStack(spacing: 18) {
-                    AlgorhythmPanel(session: session, display: session.display)
-                    if perform { PerformanceGlobals(session: session) }
-                    else { SoundNoisePanel(session: session) }
-                    if !perform {
-                        ChancePanel(session: session)
-                        if !session.algorhythm.enabled { HarmonyPanel(session: session, display: session.display) }
+                    if sections.algorhythm { AlgorhythmPanel(session: session, display: session.display) }
+                    if sections.soundNoise {
+                        if perform { PerformanceGlobals(session: session) }
+                        else { SoundNoisePanel(session: session) }
                     }
-                    TurnSequencer(session: session, display: session.display)
-                    if !perform { TurnsPanel(session: session, display: session.display) }
-                    MotionPanel(session: session)
+                    if !perform {
+                        if sections.chance { ChancePanel(session: session) }
+                        if sections.harmony && !session.algorhythm.enabled { HarmonyPanel(session: session, display: session.display) }
+                    }
+                    if sections.sequencer { TurnSequencer(session: session, display: session.display) }
+                    if !perform && sections.turns { TurnsPanel(session: session, display: session.display) }
+                    if sections.waves { MotionPanel(session: session) }
                     ForEach($session.tracks) { $track in
                         let id = track.id
                         if perform {
@@ -836,19 +860,8 @@ struct Player: View {
                                    changeVibe: { cc, value in session.changeVibe(id, cc: cc, value: value) })
                         }
                     }
-                    HStack {
-                    Button("＋ Internal synth") { session.addInternal(.keys) }
-                        .disabled(session.fault || session.tracks.count >= Session.maximumTracks)
-                    Button("＋ Drum kit", action: session.addDrumKit)
-                        .disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
-                    Button(action: session.addTrack) {
-                        Label("Add synth", systemImage: "plus.circle.fill")
-                    }
-                    .controlSize(.large)
-                    .disabled(session.fault || session.tracks.count >= Session.maximumTracks)
-                    .help("Add up to 16 synth tracks, including during playback.")
-                    .padding(.vertical, 8)
-                    }
+                    AddInstrumentButtons(session: session)
+                        .padding(.vertical, 8)
                 }
                 .padding(.vertical, 8)
                 .frame(width: max(1116, available.size.width), alignment: .topLeading)

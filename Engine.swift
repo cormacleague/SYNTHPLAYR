@@ -342,8 +342,8 @@ final class Engine {
     func expression(_ route: Route, mask: [Bool]?, beats: Double = 0.25, swing: Double = 0, velocity: Double = 1) {
         stateLock.lock();defer { stateLock.unlock() }
         guard let i=storedVoices.firstIndex(where: { $0.route == route }) else { return }
-        if (storedVoices[i].ensembleMask == nil) != (mask == nil) || storedVoices[i].ensembleBeat != max(0.25,beats) { storedVoices[i].ensembleIndex=nil }
-        storedVoices[i].ensembleMask=mask;storedVoices[i].ensembleBeat=max(0.25,beats)
+        if (storedVoices[i].ensembleMask == nil) != (mask == nil) || storedVoices[i].ensembleBeat != max(1.0/12.0,beats) { storedVoices[i].ensembleIndex=nil }
+        storedVoices[i].ensembleMask=mask;storedVoices[i].ensembleBeat=max(1.0/12.0,beats)
         storedVoices[i].swing=unit(swing)*0.35;storedVoices[i].velocityScale=unit(velocity)
     }
 
@@ -358,7 +358,7 @@ final class Engine {
         case .velocity: storedVoices[index].velocityPosition = unit(value)
         case .coinBias: storedVoices[index].coinProbability = unit(value)
         case .chordBias: storedVoices[index].harmonicBias = unit(value)
-        case .vibe, .tone, .attack, .decay, .release, .level, .noise, .duty: break
+        default: break
         }
     }
 

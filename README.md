@@ -2,9 +2,9 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.8.1
+## Current milestone: 0.8.2
 
-0.8.1 adds voice names throughout the UI, a Software/MIDI selector in each track bar, glass panel surfaces, and collapsible Sound & Noise and Turn Sequencer. See [0.8.1 notes](VERSION-0.8.1.md).
+0.8.2 adds separate Beat/Blur controls, seven rhythm presets (including triplet rolls), a stereo internal mixer, filters, flanging, bitcrushing and live granular processing with Waves/Turns control. It also fixes same-track Software/MIDI switching, unifies the add buttons, and adds collapsible Mixer/View blocks in Configuration. See [0.8.2 notes](VERSION-0.8.2.md). Voice names, glass panels and collapsible sections remain from [0.8.1](VERSION-0.8.1.md).
 
 **Algorhythm** adds coordinated ensemble roles, musical weather, Blur, slow evolution, weighted action wheels, multi-dice/coin choices, scene journeys, internal space effects and color-derived seeds. Start with **reading → Play**, then open **controls**. See the [0.8 guide and implementation limits](VERSION-0.8.md).
 

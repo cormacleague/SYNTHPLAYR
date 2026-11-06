@@ -2,7 +2,7 @@ import Foundation
 
 extension Session {
     var activeHarmony: HarmonySettings { algorhythm.enabled ? (ensemble.harmony ?? HarmonySettings(enabled:false)) : harmony }
-    var effectiveTracks: [Track] { tracks.map { composed($0) } }
+    var effectiveTracks: [Track] { tracks.map { beatAdjusted(composed($0)) } }
     func composed(_ original: Track) -> Track {
         guard algorhythm.enabled, !original.locked, !original.noise.frozen,
               let part=ensemble.parts[original.id], part.role != .manual else { return original }

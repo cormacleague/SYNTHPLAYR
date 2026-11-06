@@ -1,6 +1,7 @@
 import Foundation
 
 struct AtmosphereEffects: Codable, Equatable {
+    var masterVolume: Double? = nil
     var enabled = false
     var reverb = 0.3
     var delay = 0.15
@@ -37,7 +38,7 @@ final class AtmosphereDSP {
     func clear() { epoch &+= 1;low=0 }
     private func at(_ seconds: Double) -> Int { (cursor - min(capacity-1,max(1,Int(seconds*rate))) + capacity)%capacity }
     func sample(_ input: Double, settings s: AtmosphereEffects, fade: Double) -> Double {
-        let target=unit(fade)*(s.enabled ? s.level : 1)
+        let target=unit(fade)*unit(s.masterVolume ?? 1)*(s.enabled ? s.level : 1)
         gain += (target-gain)*0.002
         guard s.enabled else { return input*gain }
         let e=at(s.delaySeconds)

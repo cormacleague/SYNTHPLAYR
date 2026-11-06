@@ -1,11 +1,56 @@
 import SwiftUI
+private typealias SidebarState<Value> = SwiftUI.State<Value>
+
+struct VisibleSections {
+    var algorhythm = true
+    var soundNoise = true
+    var chance = true
+    var harmony = true
+    var sequencer = true
+    var turns = true
+    var waves = true
+}
+
+struct AddInstrumentButtons: View {
+    @ObservedObject var session: Session
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { session.addInternal(.keys) } label: {
+                Label("Internal synth", systemImage: "plus.circle.fill")
+            }.disabled(session.fault || session.tracks.count >= Session.maximumTracks)
+            Button(action: session.addDrumKit) {
+                Label("Drum kit", systemImage: "plus.circle.fill")
+            }.disabled(session.fault || session.tracks.count > Session.maximumTracks - 3)
+            Button(action: session.addTrack) {
+                Label("Add synth", systemImage: "plus.circle.fill")
+            }.disabled(session.fault || session.tracks.count >= Session.maximumTracks)
+        }.controlSize(.large).glassButton()
+    }
+}
 
 struct ConfigurationSidebar: View {
+    @SidebarState private var viewExpanded = true
+    @Binding var sections: VisibleSections
     @ObservedObject var session: Session
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 Text("configuration").font(.headline.monospaced())
+                MasterMixerPanel(session:session)
+                DisclosureGroup("View",isExpanded:$viewExpanded) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Algorhythm", isOn: $sections.algorhythm)
+                    Toggle("Sound & Noise", isOn: $sections.soundNoise)
+                    Toggle("Note Chance", isOn: $sections.chance)
+                    Toggle("Harmony", isOn: $sections.harmony)
+                    Toggle("Turn Sequencer", isOn: $sections.sequencer)
+                    Toggle("Turns", isOn: $sections.turns)
+                    Toggle("Waves", isOn: $sections.waves)
+                    Button("Show all") { sections = VisibleSections() }
+                    Text("Hiding a section keeps its music running. Harmony editing is available in Edit with Algorhythm off.")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                }.padding(10).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                 Button("save session",action:session.saveSessionFile)
                 Button("open session",action:session.openSessionFile)
                 ForEach($session.tracks) { $track in

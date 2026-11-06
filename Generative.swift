@@ -81,6 +81,9 @@ enum MotionTargetKind: String, CaseIterable, Identifiable, Codable {
     case tone = "Internal brightness", attack = "Internal attack", decay = "Internal decay"
     case release = "Internal release", level = "Internal level", noise = "Internal noise mix"
     case duty = "Internal pulse width"
+    case mixLevel = "Mixer level", pan = "Mixer pan", lowpass = "Low-pass cutoff", highpass = "High-pass cutoff"
+    case drive = "Drive", reverb = "Reverb mix", delay = "Delay mix", flange = "Flanger mix", crush = "Crusher mix"
+    case granular = "Granular mix", grainSize = "Grain size", grainPitch = "Grain pitch", grainPosition = "Grain position"
     var id: Self { self }
 }
 

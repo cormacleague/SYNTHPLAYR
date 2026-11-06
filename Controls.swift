@@ -287,7 +287,10 @@ struct TrackStrip: View {
             HStack(alignment: .top, spacing: 12) {
                 panel.frame(maxWidth: .infinity)
                 if track.usesPreview {
-                    InternalPanel(track: $track, running: running).disabled(fault)
+                    VStack(spacing:10) {
+                        InternalPanel(track: $track, running: running)
+                        TrackMixerPanel(track:$track)
+                    }.disabled(fault)
                 } else if track.profile == .software {
                     Text("generic MIDI output · notes and velocity\nchoose a virtual MIDI port or DAW destination")
                         .font(.caption).foregroundColor(.secondary).padding(14).frame(width: 290)
@@ -299,6 +302,18 @@ struct TrackStrip: View {
         }
     }
 
+    private func sourceButton(_ title: String, software: Bool) -> some View {
+        Button { track.selectSoftware(software) } label: {
+            Text(title).font(.callout).lineLimit(1)
+                .frame(width: 74, height: 26)
+                .background(track.usesPreview == software ? Color.accentColor : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel("Use \(title)")
+            .accessibilityValue(track.usesPreview == software ? "Selected" : "Not selected")
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
             NoteLED(route: track.route, color: accent, running: running, activity: activity)
@@ -306,16 +321,13 @@ struct TrackStrip: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(fault)
-            Picker("Sound source", selection: Binding(
-                get: { track.usesPreview },
-                set: { software in
-                    track.destination = software ? PreviewSynth.endpoint : 0
-                    track.vibeValues = [:]
-                })) {
-                Text("Software").tag(true)
-                Text("MIDI").tag(false)
-            }.pickerStyle(.segmented).frame(width: 160, height: 28)
-                .disabled((running && track.enabled) || fault)
+            HStack(spacing: 2) {
+                sourceButton("Software", software: true)
+                sourceButton("MIDI", software: false)
+            }
+            .padding(2)
+            .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
+            .disabled((running && track.enabled) || fault)
             if track.usesPreview {
                 Picker("Voice", selection: $track.internalSettings.sound) {
                     ForEach(InternalSound.allCases) { sound in

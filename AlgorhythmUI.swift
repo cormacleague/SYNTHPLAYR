@@ -26,12 +26,14 @@ struct AlgorhythmPanel: View {
     @ObservedObject var session: Session
     @ObservedObject var display: PlaybackDisplay
     @AlgorithmState private var expanded = false
-    @AlgorithmState private var tab = 0
+    @AlgorithmState private var tab = 5
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {
-                Toggle("algorhythm",isOn:$session.algorhythm.enabled).toggleStyle(.switch)
-                Text("ensemble composer").font(.caption.monospaced()).foregroundColor(.secondary)
+                Text("algorhythm").font(.headline.monospaced())
+                Toggle("Beat",isOn:$session.algorhythm.beatSettings.enabled).toggleStyle(.switch)
+                Toggle("Blur",isOn:$session.algorhythm.enabled).toggleStyle(.switch)
+                Text("rhythm + ambient composer").font(.caption.monospaced()).foregroundColor(.secondary)
                 Spacer()
                 Button("reading") { session.ambientPreset(true) }
                 Button("groove") { session.ambientPreset(false) }
@@ -65,9 +67,10 @@ struct AlgorhythmPanel: View {
             }
             if expanded {
                 Picker("composer section",selection:$tab) {
-                    Text("weather & color").tag(0);Text("ensemble").tag(1);Text("chance").tag(2);Text("evolve & scenes").tag(3);Text("internal space").tag(4)
+                    Text("beat").tag(5);Text("weather & color").tag(0);Text("ensemble").tag(1);Text("chance").tag(2);Text("evolve & scenes").tag(3);Text("internal space").tag(4)
                 }.pickerStyle(.segmented).labelsHidden()
                 switch tab {
+                case 5: BeatPanel(session:session)
                 case 0: weather
                 case 1: ensemble
                 case 2: EnsembleChanceEditor(session:session,display:display)
@@ -131,7 +134,7 @@ struct AlgorhythmPanel: View {
                 parameter("output level",value:$session.algorhythm.effects.level)
                 VStack { Text("delay \(session.algorhythm.effects.delaySeconds,specifier:"%.2f") s").font(.caption);Slider(value:$session.algorhythm.effects.delaySeconds,in:0.05...2) }
             }
-            Text("Effects process the internal mono mix only. Feedback is bounded; Stop/Panic clears effect tails. Choose Filtered noise, Pink noise or Brown noise as an internal instrument for sound textures.").font(.caption).foregroundColor(.secondary)
+            Text("Effects process the internal stereo mix only. Feedback is bounded; Stop/Panic clears effect tails. Choose Filtered noise, Pink noise or Brown noise as an internal instrument for sound textures.").font(.caption).foregroundColor(.secondary)
         }
     }
     private func parameter(_ name:String,value:Binding<Double>) -> some View {

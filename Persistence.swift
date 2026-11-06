@@ -8,7 +8,7 @@ struct SessionDocument: Codable {
         var uniqueID: Int32
     }
     var formatVersion = 1
-    var appVersion = "0.8"
+    var appVersion = "0.8.2"
     var snapshot: Session.Snapshot
     var hardwareBindings: [Binding] = []
 
@@ -31,6 +31,7 @@ struct SessionDocument: Codable {
             try check(normalized([n.pitch,n.rhythm,n.velocity,n.vibes,n.outside,n.spread,n.center]), "noise amounts")
             try check(n.motif.count == 8 && n.motif.allSatisfy { (0...15).contains($0) }, "motif")
             try check(n.weights.count == 8 && n.weights.allSatisfy { $0.isFinite && (0...10).contains($0) }, "weights")
+            try check(normalized(t.mix.values), "mixer/effects")
             let a=t.internalSettings
             try check(normalized([a.tone,a.attack,a.decay,a.release,a.level,a.noiseMix,a.duty]), "internal sound")
         }
