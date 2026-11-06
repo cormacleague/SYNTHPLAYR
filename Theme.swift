@@ -121,6 +121,16 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .kelp: return "kelp forest"
         }
     }
+    var controlTint: Color {
+        switch self {
+        case .aurora: return Color(red: 0.68, green: 0.73, blue: 0.75)
+        case .dark: return Color(red: 0.36, green: 0.62, blue: 0.59)
+        case .light: return Color(red: 0.08, green: 0.36, blue: 0.33)
+        case .paint: return .teal
+        case .code: return Color(red: 0.39, green: 0.65, blue: 0.48)
+        case .kelp: return Color(red: 0.67, green: 0.66, blue: 0.39)
+        }
+    }
     var panel: Color {
         self == .light ? Color(red: 0.99, green: 0.96, blue: 0.87).opacity(0.94)
                       : Color(red: 0.035, green: 0.085, blue: 0.085).opacity(0.93)
@@ -141,7 +151,7 @@ struct AppearanceBackground: View {
     let running: Bool
     let activity: NoteActivity
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ThemeState private var paintEnergy: [Double] = []
+    @ThemeState private var paintEnergy: [UUID: Double] = [:]
     @ThemeState private var paintUpdateTime: Double?
     var body: some View {
         switch appearance {
@@ -209,21 +219,28 @@ struct AppearanceBackground: View {
         let dt = min(0.2, max(0, now - (paintUpdateTime ?? now)))
         paintUpdateTime = now
         let targets = noteLevels()
-        paintEnergy = targets.enumerated().map { i, target in
-            let previous = i < paintEnergy.count ? paintEnergy[i] : 0
+        var next: [UUID: Double] = [:]
+        for (index, track) in tracks.enumerated() where track.enabled {
+            let target = index < targets.count ? targets[index] : 0
+            let previous = paintEnergy[track.id] ?? 0
             let seconds = target > previous ? 2.5 : 4.5
-            return previous + (target - previous) * (1 - exp(-dt / seconds))
+            next[track.id] = previous + (target - previous) * (1 - exp(-dt / seconds))
         }
+        paintEnergy = next
+    }
+    // Stable per-voice placement: adding/removing a neighbour doesn't move existing objects.
+    private func visualSeed(_ track: Track) -> Int {
+        track.id.uuidString.utf8.reduce(0) { ($0 * 31 + Int($1)) % 100003 }
     }
     private func paint(_ context: GraphicsContext, size: CGSize, time: Double) {
-        let levels = paintEnergy
         let colors: [Color] = [.teal, .mint, .teal, .orange, .teal, Color(red: 0.8, green: 0.55, blue: 0.15)]
-        for i in 0..<12 {
+        for track in tracks where track.enabled {
+            let i = visualSeed(track)
             let drift = reduceMotion ? 0.0 : min(size.width, size.height) * 0.018
             let x = Double((i * 271 + 73) % 997) / 997 * size.width + drift * sin(time * 0.07 + Double(i))
             let y = Double((i * 419 + 91) % 991) / 991 * size.height + drift * cos(time * 0.05 + Double(i) * 1.7)
             let center = CGPoint(x: x, y: y)
-            let energy = levels.isEmpty ? 0 : levels[i % levels.count]
+            let energy = paintEnergy[track.id] ?? 0
             let pulse = reduceMotion ? 1 : 1 + 0.018 * sin(time * 0.12 + Double(i)) + energy * 0.035
             let radius = min(size.width, size.height) * (0.1 + Double(i % 4) * 0.025) * pulse
             var path = Path()
@@ -247,11 +264,14 @@ struct AppearanceBackground: View {
     private func kelp(_ context: GraphicsContext, size: CGSize, time: Double) {
         let sea = Gradient(colors: [Color(red: 0.035, green: 0.26, blue: 0.28), Color(red: 0.015, green: 0.12, blue: 0.15), Color(red: 0.015, green: 0.045, blue: 0.065)])
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(sea, startPoint: .zero, endPoint: CGPoint(x: size.width * 0.7, y: size.height)))
-        for i in 0..<24 {
+        for track in tracks where track.enabled {
+          for frond in 0..<3 {
+            let seed = visualSeed(track)
+            let i = seed + frond
             let depth = Double(i % 3) / 2
-            let baseX = (Double(i) + 0.5) / 24 * size.width
+            let baseX = (Double(seed % 997) / 997 + Double(frond - 1) * 0.035) * size.width
             let height = size.height * (0.34 + Double((i * 17) % 13) / 20)
-            let energy = paintEnergy.isEmpty ? 0 : paintEnergy[i % paintEnergy.count]
+            let energy = paintEnergy[track.id] ?? 0
             let swell = reduceMotion ? 0 : (0.75 + energy * 0.25)
             let width = min(size.width, size.height) * (0.018 + depth * 0.014)
             func stem(_ t: Double) -> CGPoint {
@@ -278,15 +298,17 @@ struct AppearanceBackground: View {
                 blade.addQuadCurve(to: root, control: CGPoint(x: root.x + side * length * 0.22 + curl, y: root.y - length * 0.9))
                 context.fill(blade, with: .color(amber.opacity(0.13 + depth * 0.22)))
             }
+          }
         }
     }
     private func rain(_ context: GraphicsContext, size: CGSize, time: Double) {
         let levels = noteLevels()
         let glyphs = Array("01λΣ∆Ω∴∵≋<>[]{}アイウエオカキクケコ")
-        let columns = min(48, max(12, Int(size.width / 28)))
-        for column in 0..<columns {
-            let energy = levels.isEmpty ? 0 : levels[column % levels.count]
-            let x = (Double(column) + 0.5) * size.width / Double(columns)
+        for (index, track) in tracks.enumerated() where track.enabled {
+          for stream in 0..<3 {
+            let column = visualSeed(track) + stream * 113
+            let energy = index < levels.count ? levels[index] : 0
+            let x = (Double(column % 997) + 0.5) / 997 * size.width
             let travel = size.height + 240
             let head = (time * Double(18 + column % 5 * 7) + Double(column * 137)).truncatingRemainder(dividingBy: travel) - 40
             for row in 0..<12 {
@@ -298,6 +320,7 @@ struct AppearanceBackground: View {
                     .foregroundColor(row == 0 ? Color.mint.opacity(0.55 + energy * 0.4) : color.opacity((0.3 + energy * 0.3) * (1 - Double(row) / 12)))
                 context.draw(text, at: CGPoint(x: x, y: y))
             }
+          }
         }
     }
 }

@@ -2,7 +2,11 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.8.4
+## Current milestone: 0.8.5
+
+0.8.5 makes Paint, Kelp Forest and Code Rain grow with enabled instruments, with stable per-voice objects and theme-matched control colors. See [0.8.5 notes](VERSION-0.8.5.md), including the remaining closed-app icon limitation.
+
+### Previous milestone: 0.8.4
 
 0.8.4 adds six visual themes in Configuration → Appearance, collapsible session/routing sections, and a transparent visualizer with Background only mode. Teal remains dominant, with amber accents; Light uses warm amber paper with teal details. See [0.8.4 notes](VERSION-0.8.4.md).
 

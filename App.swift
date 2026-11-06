@@ -845,7 +845,7 @@ struct Player: View {
                 Picker("layout", selection: $page) { Text("edit").tag(0); Text("perform").tag(1); Text("visualize").tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 270)
             }
-            Text("generative sound playground   /   0.8.4").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative sound playground   /   0.8.5").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -916,7 +916,7 @@ struct Player: View {
                 .ignoresSafeArea()
         }
         .environment(\.appAppearance, appearance)
-        .tint(appearance == .light ? Color(red: 0.04, green: 0.4, blue: 0.38) : .teal)
+        .tint(appearance.controlTint)
         .preferredColorScheme(appearance == .light ? .light : .dark)
         .onAppear(perform: refresh)
         .alert("Clear the MIDI session?", isPresented: $session.confirmReset) {
