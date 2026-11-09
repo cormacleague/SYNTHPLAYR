@@ -227,3 +227,57 @@ extension Session {
         rollResult = "Musical d\(event.diceSides): \(face + 1) · " + ["stay","scale-degree variation","space","soften","grain position","clear space"][face % 6]
     }
 }
+
+enum HarmonyDemo: String, CaseIterable {
+    case classic = "functional ensemble", modalDance = "modal dance", drone = "ambient modal drone"
+    case whimsy = "cosmic whimsy", aquatic = "aquatic dream", jungle = "jungle clockwork", lullaby = "starlit lullaby"
+}
+extension Session {
+    func addDemo(_ demo: HarmonyDemo) {
+        guard !running, !fault, tracks.count <= Self.maximumTracks-3 else { return }
+        algorhythm.enabled = false
+        if demo == .classic { addHarmonyDemo(); return }
+        let family: DanceFamily
+        let sounds: [InternalSound]
+        switch demo {
+        case .classic: return
+        case .modalDance: family = .modalDance; sounds = [.velvetPulse,.consoleBass,.marimba]
+        case .drone: family = .modalDrone; sounds = [.choir,.pad,.fmBell]
+        case .whimsy: family = .whimsy; sounds = [.fmBell,.consoleBass,.velvetPulse]
+        case .aquatic: family = .aquatic; sounds = [.choir,.consoleBass,.fmBell]
+        case .jungle: family = .jungle; sounds = [.marimba,.consoleBass,.chipPluck]
+        case .lullaby: family = .lullaby; sounds = [.fmBell,.choir,.marimba]
+        }
+        root = demo == .aquatic || demo == .drone ? 2 : 0
+        scale = family.modal ? .minor : family.defaultScale
+        bpm = demo == .drone ? 64 : demo == .aquatic ? 76 : demo == .lullaby ? 84 : demo == .modalDance ? 116 : 104
+        harmony = HarmonySettings(); harmony.enabled = true; harmony.unit = .beats
+        harmony.harmonicStyle = demo == .drone ? .drone : .modal
+        harmony.steps = [ProgressionStep(symbol:"isus2",duration:16)]
+        // Suspended tonic avoids competing functional changes under modal melodies.
+        let first = tracks.count
+        for (i,sound) in sounds.enumerated() {
+            addInternal(sound)
+            let index = tracks.count-1
+            var c = DanceSettings(); c.family = family; c.collection = scale; c.response = 0; c.mode = .kurd
+            c.part = i == 0 ? .lead : i == 1 ? .drone : .heterophony
+            c.phrase = 4; c.bend = 0; c.variation = 0.15; c.ornament = 0.2
+            c.drone = 0.95; c.intensity = 0.35; c.complexity = 0.3
+            if demo == .modalDance { c.part = i == 0 ? .lead : i == 1 ? .ostinato : .response; c.response = 1; c.mode = .hijaz; c.complexity = 0.65; c.intensity = 0.65 }
+            if demo == .drone { c.part = i < 2 ? .drone : .lead; c.drone = 1; c.intensity = 0.2; c.ornament = 0 }
+            if demo == .jungle && i == 1 { c.part = .ostinato }
+            tracks[index].dance = c
+            tracks[index].low = i == 1 ? 36 : i == 2 ? 60 : 48
+            tracks[index].high = i == 1 ? 55 : i == 2 ? 84 : 76
+            if demo == .drone && i == 1 { tracks[index].dance?.fifth = true; tracks[index].low = 45; tracks[index].high = 57 } // fifth above the low D pedal
+            tracks[index].internalSettings.level = i == 0 ? 0.32 : 0.22
+            tracks[index].internalSettings.attack = [.drone,.aquatic].contains(demo) && i == 0 ? 0.28 : 0.015
+            tracks[index].internalSettings.release = [.drone,.aquatic].contains(demo) ? 0.45 : 0.15
+            tracks[index].internalSettings.decay = 0.35
+            tracks[index].mix.reverb = demo == .aquatic || demo == .drone ? 0.35 : 0.12
+            tracks[index].mix.pan = [0.35,0.5,0.65][i]
+        }
+        masterTrack = tracks[first].id
+        message = "Added \(demo.rawValue): three software voices. Existing tracks kept; press play. Route individual parts to hardware in configuration."
+    }
+}

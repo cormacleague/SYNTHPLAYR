@@ -126,7 +126,7 @@ struct VisualizerView: View {
         }
         guard settings.rings else { return }
         for (i, track) in tracks.enumerated() {
-            let mask = session.rhythmPart(track)?.mask ?? (0..<track.ring.steps).map { track.ring.contains($0) }
+            let mask = display.essenceMasks[track.route] ?? track.essenceMask ?? session.rhythmPart(track)?.mask ?? (0..<track.ring.steps).map { track.ring.contains($0) }
             guard !mask.isEmpty else { continue }
             let radius = extent * (0.45 + 0.5 * Double(i + 1) / Double(max(1, tracks.count)))
             let angleOffset = -.pi / 2 + drift * (i % 2 == 0 ? 1 : -1)

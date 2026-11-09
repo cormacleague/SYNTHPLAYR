@@ -2,6 +2,29 @@ import Foundation
 
 enum HarmonyChecks {
     static func run() throws {
+        var suggestion=HarmonySettings();suggestion.steps=[ProgressionStep(symbol:"Dm7"),ProgressionStep(symbol:"G7",duration:4)]
+        precondition(ChordSuggestion.next(suggestion,key:0,scale:.major).symbol == "Cmaj7")
+        precondition(ChordSuggestion.next(suggestion,key:0,scale:.major).duration == 4)
+        suggestion.steps=[ProgressionStep(symbol:"B7")]
+        precondition(ChordSuggestion.next(suggestion,key:4,scale:.minor).symbol == "Em7")
+        suggestion.harmonicStyle = .drone
+        precondition(ChordSuggestion.next(suggestion,key:4,scale:.minor).symbol == "B7")
+        suggestion.harmonicStyle = .plateau; suggestion.steps=[ProgressionStep(symbol:"Dm7"),ProgressionStep(symbol:"G7")]
+        precondition(ChordSuggestion.next(suggestion,key:0,scale:.major).symbol == "Dm7")
+        suggestion.harmonicStyle = .modal
+        let modal = try Chord.parse(ChordSuggestion.next(suggestion,key:0,scale:.dorian).symbol,key:0,scale:.dorian)
+        precondition(Set(modal.pitchClasses).isSubset(of:Set(Scale.dorian.degrees)))
+        let modern = Session()
+        modern.tracks[0].dance = DanceSettings(family:.modalDance,style:.kurdish,mode:.rast,part:.heterophony,microtonal:true)
+        modern.tracks[0].holdCommon = true; modern.tracks[0].newNotes = 2
+        modern.harmony.harmonicStyle = .plateau; modern.harmony.movement = 0.3
+        let saved = try modern.document()
+        let danceDecoded = try SessionDocument.decode(JSONEncoder().encode(saved))
+        precondition(danceDecoded.snapshot.tracks[0].dance == modern.tracks[0].dance)
+        precondition(danceDecoded.snapshot.tracks[0].holdCommon == true && danceDecoded.snapshot.harmony.movement == 0.3)
+        modern.tracks[0].dance?.ornament = .nan
+        do { _ = try modern.document(); preconditionFailure("nonfinite dance accepted") } catch {}
+
         func chord(_ s:String, _ root:Int=4, _ scale:Scale = .minor) throws -> Chord { try Chord.parse(s,key:root,scale:scale) }
         do { let valid = try chord("Em7").pitchClasses == [4,7,11,2]; precondition(valid) }
         do { let valid = try chord("Cmaj7").pitchClasses == [0,4,7,11]; precondition(valid) }

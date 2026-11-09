@@ -2,6 +2,8 @@ import Foundation
 
 @main enum EngineTests {
     static func main() {
+        microbuildChecks()
+        essenceChecks()
         let a = Route(endpoint: 100, channel: 0)
         let b = Route(endpoint: 200, channel: 15)
         let c = Route(endpoint: 100, channel: 1)
@@ -241,5 +243,95 @@ import Foundation
         precondition(peak(render(low, seconds: 0.05)) > 0.02)
         _ = render(low, seconds: 1.7) // The envelope ends 80 dB down, which takes 1.6 s here.
         precondition(peak(render(low, seconds: 0.1)) == 0)
+    }
+}
+
+extension EngineTests {
+    static func microbuildChecks() {
+        let route = Route(endpoint: 555, channel: 3)
+        var messages: [[UInt8]] = []
+        var active: Set<Int> = []
+        var maximum = 0
+        var failRelease = false
+        let engine = Engine { _, bytes in
+            messages.append(bytes)
+            if bytes[0] & 0xF0 == 0x80 {
+                if failRelease { return false }
+                active.remove(Int(bytes[1]))
+            }
+            if bytes[0] & 0xF0 == 0x90 && bytes[2] > 0 { active.insert(Int(bytes[1])); maximum = max(maximum,active.count) }
+            return true
+        }
+        var c = DanceSettings(); c.family = .modalDance; c.mode = .bayati
+        c.microtonal = true; c.bendReady = true; c.ornament = 1; c.bend = 1; c.response = 0
+        engine.installDance([route:c],root:0)
+        engine.resetClock(bpm:120,turnLength:4,at:0)
+        precondition(engine.start([Voice(route:route,profile:.sirin,notes:Array(48...84),density:1,gate:0.5,interval:0.125,next:0)]))
+        for i in 0...1000 { precondition(engine.tick(Double(i)/250)) }
+        precondition(maximum == 1 && messages.contains { $0[0] == 0xE3 && $0 != [0xE3,0,64] })
+        engine.installDance([:],root:0)
+        precondition(engine.tick(4.01) && active.isEmpty)
+        precondition(messages.last == [0xE3,0,64] || messages.last?[0] == 0x83)
+        precondition(engine.stop(panic:true))
+        // Failure keeps held-note ownership for a later panic retry.
+        engine.installDance([route:c],root:0)
+        engine.resetClock(bpm:120,turnLength:4,at:0)
+        precondition(engine.start([Voice(route:route,profile:.sirin,notes:[60,62],density:1,gate:0.5,interval:0.125,next:0)]))
+        precondition(engine.tick(0)); failRelease = true
+        precondition(!engine.stop()); failRelease = false
+        precondition(engine.stop(panic:true) && active.isEmpty)
+        // Slot instruments never receive channel bends, even with microtonality enabled.
+        messages=[]; maximum=0
+        c.part = .percussion
+        engine.installDance([route:c],root:0); engine.resetClock(bpm:120,turnLength:4,at:0)
+        precondition(engine.start([Voice(route:route,profile:.phase8,notes:Array(36...43),density:1,gate:0.5,interval:0.125,next:0)]))
+        for i in 0...500 { precondition(engine.tick(Double(i)/250)) }
+        precondition(!messages.contains { $0[0] & 0xF0 == 0xE0 })
+        precondition(messages.filter { $0[0] & 0xF0 == 0x90 }.allSatisfy { (36...43).contains(Int($0[1])) })
+        precondition(engine.stop())
+        // Shared C/E/G remain untouched across Cmaj7 -> Am7, even beyond gate expiry.
+        messages=[]; active=[]; maximum=0
+        engine.installDance([:],root:0); engine.resetClock(bpm:60,turnLength:4,at:0)
+        var h=HarmonySettings(); h.enabled=true; h.unit = .beats
+        h.steps=[ProgressionStep(symbol:"Cmaj7",duration:1),ProgressionStep(symbol:"Am7",duration:1)]
+        precondition(engine.start([Voice(route:route,profile:.matriarch,notes:Array(48...72),density:1,gate:0.1,interval:1,next:0)]))
+        engine.installHarmony(try! h.plan(key:0,scale:.major), configs:[route:HarmonyVoiceConfig(role:.chords,bias:1,low:48,high:72,maximumNotes:4,holdCommon:true,newNotes:1)])
+        precondition(engine.tick(0)); let old=active
+        let count=messages.count
+        precondition(engine.tick(0.5) && messages.count == count)
+        precondition(engine.tick(1)); let shared=old.intersection(active)
+        precondition(!shared.isEmpty && maximum <= 4)
+        precondition(!messages.dropFirst(count).contains { shared.contains(Int($0[1])) && [0x80,0x90].contains($0[0] & 0xF0) })
+        precondition(messages.dropFirst(count).filter { $0[0] & 0xF0 == 0x90 }.count <= 1)
+        precondition(engine.stop() && active.isEmpty)
+        precondition(Set(DanceStyle.allCases.map { $0.rhythm }).count == 5)
+        print("PASS: modal dance monophony, bends, slot fallback, live off, failed release retry and common-tone continuity")
+    }
+}
+
+extension EngineTests {
+    static func essenceChecks() {
+        let route=Route(endpoint:901,channel:0)
+        func render(_ family:DanceFamily) -> [[UInt8]] {
+            var sent:[[UInt8]]=[]
+            let e=Engine { _,b in sent.append(b);return true }
+            var c=DanceSettings();c.family=family;c.response=0;c.variation=0;c.ornament=0;c.complexity=0.5
+            e.installDance([route:c],root:0);e.resetClock(bpm:120,turnLength:4,at:0)
+            precondition(e.start([Voice(route:route,profile:.sirin,notes:Array(36...84),density:1,gate:0.5,interval:0.125,next:0,pitchRandom:PhraseRandom(state:9))]))
+            for i in 0...2000 { precondition(e.tick(Double(i)/250)) }
+            let voice=e.voices[0]
+            precondition(voice.step == 65 && voice.essenceMask?.count == family.rhythm(c.style).count)
+            e.configure(route,density:1,gate:0.5,noise:NoiseSettings(),chaos:0,muted:true)
+            precondition(e.tick(8.13))
+            let mutedStep=e.voices[0].step;let count=sent.count
+            precondition(e.tick(8.5) && e.voices[0].step > mutedStep && sent.count == count)
+            precondition(e.stop())
+            return sent.filter { $0[0] == 0x90 && $0[2] > 0 }
+        }
+        let families:[DanceFamily]=[.whimsy,.aquatic,.jungle,.lullaby,.modalDrone]
+        let signatures=families.map(render)
+        for (i,family) in families.enumerated() { precondition(!signatures[i].isEmpty && signatures[i] == render(family)) }
+        precondition(Set(signatures.map { $0.description }).count == families.count)
+        print("PASS: distinct seeded essence phrases, cycle lengths and playheads advancing through rests/mute")
     }
 }

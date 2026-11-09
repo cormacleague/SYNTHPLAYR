@@ -23,6 +23,22 @@ struct HarmonyPanel: View {
                     Button("next chord", action: session.advanceHarmony)
                 }
                 HStack {
+                    Picker("harmonic style", selection: Binding(get: { session.harmony.harmonicStyle ?? .functional }, set: { style in
+                        session.harmony.harmonicStyle = style
+                        switch style {
+                        case .functional: progressionText = "I IV V7 I"
+                        case .modal: progressionText = "i IV i bVII"
+                        case .plateau: progressionText = "i bVI bIII bVII"
+                        case .drone: progressionText = "Isus2"
+                        }
+                        applyText()
+                    })) {
+                        ForEach(HarmonicStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    Text("harmonic movement")
+                    Slider(value: Binding(get: { session.harmony.movement ?? 1 }, set: { session.harmony.movement = $0 }), in: 0...1)
+                }
+                HStack {
                     TextField("chord symbols or Roman numerals", text: $progressionText)
                     Button("apply progression") { applyText() }
                     Menu("presets") {
@@ -48,7 +64,9 @@ struct HarmonyPanel: View {
                     }
                 }
                 HStack {
-                    Button("＋ chord") { session.harmony.steps.append(ProgressionStep(symbol: "Cmaj7")) }.disabled(session.harmony.steps.count >= 32)
+                    Button("＋ chord · \(ChordSuggestion.next(session.harmony,key:session.root,scale:session.scale).symbol.lowercased())") {
+                        session.harmony.steps.append(ChordSuggestion.next(session.harmony,key:session.root,scale:session.scale))
+                    }.help("Suggests a chord using the key, recent chords, shared tones and harmonic style; edit the result freely.").disabled(session.harmony.steps.count >= 32)
                     Text("choose bass roots, chord tones, arpeggio or chord voicing on each synth").font(.caption).foregroundColor(.secondary)
                 }
                 if !inputError.isEmpty { Text(inputError).font(.caption).foregroundColor(.orange) }

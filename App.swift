@@ -25,6 +25,9 @@ struct Track: Identifiable, Codable {
     var internalSettings = InternalSettings()
     var harmonyRole = HarmonyRole.independent
     var chordBias = 0.8
+    var holdCommon: Bool? = nil
+    var newNotes: Int? = nil
+    var dance: DanceSettings? = nil
     var useChance = false
     var mixer: TrackMix? = nil
     var muted = false
@@ -74,6 +77,7 @@ struct Track: Identifiable, Codable {
 
 final class PlaybackDisplay: ObservableObject {
     @Published var positions: [Route: Int] = [:]
+    @Published var essenceMasks: [Route: [Bool]] = [:]
     @Published var waveValues: [UUID: Double] = [:]
     var seconds = 0.0
     @Published var turns = 0
@@ -204,6 +208,7 @@ final class Session: ObservableObject {
 
     func addHarmonyDemo() {
         guard !running, !fault, tracks.count <= Self.maximumTracks - 3 else { return }
+        algorhythm.enabled = false
         root = 4; scale = .minor; harmony = HarmonySettings(); harmony.enabled = true
         addInternal(.pad)
         let pad = tracks.count - 1
@@ -401,6 +406,7 @@ final class Session: ObservableObject {
         }
         lastHarmonySettings = nil
         engine.installChance(decision, routes: Set(self.tracks.filter(\.useChance).map(\.route)))
+        engine.installDance(Dictionary(uniqueKeysWithValues: tracks.filter { $0.enabled }.map { ($0.route, $0.dance ?? DanceSettings()) }), root: root)
         applyHarmony()
         playbackID = UUID()
         transportStart = start
@@ -465,7 +471,11 @@ final class Session: ObservableObject {
         let chord = harmony.index(at: harmony.unit == .turns ? Double(time.turns) : time.beats)
         if display.chordIndex != chord { display.chordIndex = chord }
         handleHits(at: now)
-        let positions = Dictionary(uniqueKeysWithValues: engine.voices.compactMap { voice -> (Route, Int)? in
+        let voices = engine.voices
+        let masks = Dictionary(uniqueKeysWithValues: voices.compactMap { voice in voice.essenceMask.map { (voice.route,$0) } })
+        if display.essenceMasks != masks { display.essenceMasks = masks }
+        let positions = Dictionary(uniqueKeysWithValues: voices.compactMap { voice -> (Route, Int)? in
+            if let mask = voice.essenceMask, !mask.isEmpty { return (voice.route,max(0,voice.step-1) % mask.count) }
             if let mask = voice.ensembleMask, !mask.isEmpty, let next = voice.ensembleIndex, next > 0 {
                 return (voice.route, (next - 1) % mask.count)
             }
@@ -500,6 +510,7 @@ final class Session: ObservableObject {
         harmony.cursor = (harmony.index(at: units) + 1) % harmony.steps.count
         harmony.anchor = units
         display.chordIndex = harmony.cursor
+        engine.installDance(Dictionary(uniqueKeysWithValues: tracks.filter { $0.enabled }.map { ($0.route, $0.dance ?? DanceSettings()) }), root: root)
         applyHarmony()
     }
 
@@ -512,7 +523,8 @@ final class Session: ObservableObject {
                 ? HarmonyRole.independent : track.harmonyRole
             configs[track.route] = HarmonyVoiceConfig(role: role, bias: algorhythm.enabled ? 0.8 : track.chordBias,
                 low: track.low, high: max(track.low, track.high),
-                maximumNotes: track.usesPreview || track.profile == .matriarch || track.profile == .software ? 4 : 1)
+                maximumNotes: track.usesPreview || track.profile == .matriarch || track.profile == .software ? 4 : 1,
+                holdCommon: track.profile == .matriarch && track.holdCommon == true, newNotes: track.newNotes ?? 3)
         }
         guard lastHarmonySettings != harmony || lastHarmonyRoot != root || lastHarmonyScale != scale || lastHarmonyConfigs != configs else { return }
         do {
@@ -690,6 +702,7 @@ final class Session: ObservableObject {
         guard running else { return }
         reconcileTracks(at: ProcessInfo.processInfo.systemUptime)
         guard running else { return }
+        engine.installDance(Dictionary(uniqueKeysWithValues: tracks.filter { $0.enabled }.map { ($0.route, $0.dance ?? DanceSettings()) }), root: root)
         applyHarmony()
         engine.installChance(decision, routes: Set(tracks.filter(\.useChance).map(\.route)))
         engine.setClock(bpm: bpm, turnLength: masterLength, at: ProcessInfo.processInfo.systemUptime)
@@ -779,6 +792,7 @@ final class Session: ObservableObject {
         running = false
         playheads = [:]
         display.positions = [:]
+        display.essenceMasks = [:]
         let clean = engine.stop(panic: panic)
         for track in tracks where track.usesPreview {
             _ = preview.send([0xB0 | track.route.channel, panic ? 120 : 123, 0])
@@ -845,7 +859,7 @@ struct Player: View {
                 Picker("layout", selection: $page) { Text("edit").tag(0); Text("perform").tag(1); Text("visualize").tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 270)
             }
-            Text("generative sound playground   /   0.8.5").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative sound playground   /   0.8.7").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -882,7 +896,7 @@ struct Player: View {
                         } else {
                         TrackStrip(track: $track, outputs: session.outputs,
                                    running: session.running, activity: session.activity, fault: session.fault,
-                                   display: session.display, beatMask: session.algorhythm.beatSettings.part(track)?.mask,
+                                   display: session.display, beatMask: track.essenceMask ?? session.algorhythm.beatSettings.part(track)?.mask,
                                    rotate: { value in
                                        if let index = session.tracks.firstIndex(where: { $0.id == id }) {
                                            session.rotate(index, to: value)

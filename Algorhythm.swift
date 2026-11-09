@@ -237,8 +237,8 @@ struct AlgorhythmRuntime {
         case .snare,.clap:return .snare
         case .hat,.openHat,.shaker:return .hats
         case .noise,.pinkNoise,.brownNoise:return .dust
-        case .bass,.chipBass:return .bass
-        case .pad:return .drone
+        case .bass,.chipBass,.consoleBass:return .bass
+        case .pad,.choir:return .drone
         default:return config.style == .groove ? .drift : [.cloud,.bloom,.drift,.visitor][index%4]
         }
     }

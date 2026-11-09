@@ -15,8 +15,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleExecutable</key><string>SYNTHPLAYR</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.5</string>
-<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>0.8.7</string>
+<key>CFBundleVersion</key><string>17</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -26,4 +26,7 @@ for arch in arm64 x86_64; do
 done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/SYNTHPLAYR"
 codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+mkdir -p outputs
+ditto -c -k --norsrc --noextattr --keepParent "$app" outputs/SYNTHPLAYR-v0.8.7.zip
 ditto --norsrc --noextattr "$app" SYNTHPLAYR.app

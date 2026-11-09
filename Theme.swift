@@ -89,7 +89,11 @@ private struct AppearanceSurface<S: Shape>: ViewModifier {
     let tint: Color?
     @Environment(\.appAppearance) private var appearance
     @ViewBuilder func body(content: Content) -> some View {
-        if appearance == .aurora {
+        if appearance.pixel {
+            content.font(.system(.body, design:.monospaced))
+                .background(appearance.panel, in: PixelPanelShape())
+                .overlay(PixelPanelShape().stroke(appearance.edge,lineWidth:2).allowsHitTesting(false))
+        } else if appearance == .aurora {
             #if compiler(>=6.2)
             if #available(macOS 26, *) { content.glassEffect(Glass.regular.tint(tint), in: shape) }
             else { content.background(.ultraThinMaterial, in: shape) }
@@ -110,6 +114,9 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     case paint = "Paint · teal splash"
     case code = "Code Rain · teal symbols"
     case kelp = "Kelp · amber sea"
+    case pixel8 = "8-bit · teal quest"
+    case pixel16 = "16-bit · amber dream"
+    var pixel: Bool { self == .pixel8 || self == .pixel16 }
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -119,6 +126,8 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .paint: return "paint"
         case .code: return "code rain"
         case .kelp: return "kelp forest"
+        case .pixel8: return "8-bit · teal quest"
+        case .pixel16: return "16-bit · amber dream"
         }
     }
     var controlTint: Color {
@@ -129,13 +138,16 @@ enum AppAppearance: String, CaseIterable, Identifiable {
         case .paint: return .teal
         case .code: return Color(red: 0.39, green: 0.65, blue: 0.48)
         case .kelp: return Color(red: 0.67, green: 0.66, blue: 0.39)
+        case .pixel8: return Color(red:0.25,green:0.91,blue:0.79)
+        case .pixel16: return Color(red:1,green:0.7,blue:0.28)
         }
     }
     var panel: Color {
-        self == .light ? Color(red: 0.99, green: 0.96, blue: 0.87).opacity(0.94)
+        if self == .pixel16 { return Color(red:0.13,green:0.085,blue:0.06).opacity(0.95) }
+        return self == .light ? Color(red: 0.99, green: 0.96, blue: 0.87).opacity(0.94)
                       : Color(red: 0.035, green: 0.085, blue: 0.085).opacity(0.93)
     }
-    var edge: Color { self == .light ? .orange.opacity(0.22) : .teal.opacity(0.22) }
+    var edge: Color { pixel ? controlTint.opacity(0.55) : self == .light ? .orange.opacity(0.22) : .teal.opacity(0.22) }
 }
 private struct AppearanceKey: EnvironmentKey { static let defaultValue = AppAppearance.aurora }
 extension EnvironmentValues {
@@ -165,6 +177,12 @@ struct AppearanceBackground: View {
             ZStack {
             LinearGradient(colors: [Color(red: 1, green: 0.95, blue: 0.83), Color(red: 0.93, green: 0.96, blue: 0.9), Color(red: 0.91, green: 0.82, blue: 0.65)], startPoint: .topLeading, endPoint: .bottomTrailing)
             noteGlow
+            }
+        case .pixel8, .pixel16:
+            TimelineView(.animation(minimumInterval:1.0/12,paused:!running || reduceMotion)) { timeline in
+                Canvas { context,size in
+                    pixels(context,size:size,time:running && !reduceMotion ? floor(timeline.date.timeIntervalSinceReferenceDate*4)/4 : 0)
+                }
             }
         case .paint, .code, .kelp:
             ZStack {
@@ -301,6 +319,51 @@ struct AppearanceBackground: View {
           }
         }
     }
+    // Integer-grid artwork stays crisp at every window size. No bitmap assets or game art.
+    private func pixels(_ context: GraphicsContext, size: CGSize, time: Double) {
+        let amber = appearance == .pixel16
+        let unit: CGFloat = amber ? 4 : 6
+        let width = Int(ceil(size.width/unit)), height = Int(ceil(size.height/unit))
+        let ink = amber ? Color(red:0.10,green:0.055,blue:0.09) : Color(red:0.015,green:0.055,blue:0.075)
+        let main = appearance.controlTint
+        context.fill(Path(CGRect(origin:.zero,size:size)),with:.color(ink))
+        func block(_ x:Int,_ y:Int,_ w:Int,_ h:Int,_ color:Color) {
+            context.fill(Path(CGRect(x:CGFloat(x)*unit,y:CGFloat(y)*unit,width:CGFloat(w)*unit,height:CGFloat(h)*unit)),with:.color(color))
+        }
+        // A richer layered mountain/sea horizon for 16-bit; sparse platforms for 8-bit.
+        for layer in 0..<(amber ? 4 : 2) {
+            for x in stride(from:0,to:max(1,width),by:2) {
+                let phase = Double(x)*0.035 + Double(layer)*2.3
+                let ridge = Int(Double(height)*(0.63+Double(layer)*0.075) + sin(phase)*Double(amber ? 12 : 5))
+                block(x,ridge,2,max(0,height-ridge),main.opacity(0.035+Double(layer)*0.025))
+                if amber && (x+layer)%8 == 0 { block(x,ridge,1,1,Color.orange.opacity(0.22)) }
+            }
+        }
+        for star in 0..<48 {
+            let x = (star*73+17)%max(1,width), y = (star*41+13)%max(1,height*3/5)
+            block(x,y,1,1,(star%7 == 0 ? Color.orange : main).opacity(amber ? 0.35 : 0.22))
+            if amber && star%5 == 0 { block(x-1,y,3,1,main.opacity(0.08)); block(x,y-1,1,3,main.opacity(0.08)) }
+        }
+        let levels = noteLevels()
+        for (index,track) in tracks.enumerated() where track.enabled {
+            let seed = visualSeed(track)
+            let x = 8 + seed%max(1,width-24)
+            let bob = reduceMotion ? 0 : Int(sin(time*0.8+Double(seed))*2)
+            let y = height/3 + seed%max(1,height/3) + bob
+            let energy = index < levels.count ? levels[index] : 0
+            let color = (amber ? Color(red:1,green:0.68,blue:0.27) : Color(red:0.25,green:0.9,blue:0.8)).opacity(0.3+energy*0.35)
+            // Original eight-pixel note sprites: a seed/crystal, not a game character.
+            let sprite = amber ? ["00011000","00122100","01233210","12333321","01233210","00122100","00011000"]
+                               : ["00111100","01122110","11233211","01233210","00122100","00011000"]
+            for (row,line) in sprite.enumerated() {
+                for (column,pixel) in line.enumerated() where pixel != "0" {
+                    let shade = pixel == "3" ? Color.white.opacity(0.55) : pixel == "2" ? color : color.opacity(0.5)
+                    block(x+column,y+row,1,1,shade)
+                }
+            }
+            if amber { block(x-2,y+9,12,1,main.opacity(0.12)) }
+        }
+    }
     private func rain(_ context: GraphicsContext, size: CGSize, time: Double) {
         let levels = noteLevels()
         let glyphs = Array("01λΣ∆Ω∴∵≋<>[]{}アイウエオカキクケコ")
@@ -322,5 +385,19 @@ struct AppearanceBackground: View {
             }
           }
         }
+    }
+}
+
+struct PixelPanelShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let c = min(8,min(rect.width,rect.height)/4)
+        var p=Path()
+        p.move(to:CGPoint(x:c,y:0)); p.addLine(to:CGPoint(x:rect.width-c,y:0))
+        p.addLine(to:CGPoint(x:rect.width-c,y:c)); p.addLine(to:CGPoint(x:rect.width,y:c))
+        p.addLine(to:CGPoint(x:rect.width,y:rect.height-c)); p.addLine(to:CGPoint(x:rect.width-c,y:rect.height-c))
+        p.addLine(to:CGPoint(x:rect.width-c,y:rect.height)); p.addLine(to:CGPoint(x:c,y:rect.height))
+        p.addLine(to:CGPoint(x:c,y:rect.height-c)); p.addLine(to:CGPoint(x:0,y:rect.height-c))
+        p.addLine(to:CGPoint(x:0,y:c)); p.addLine(to:CGPoint(x:c,y:c)); p.closeSubpath()
+        return p
     }
 }

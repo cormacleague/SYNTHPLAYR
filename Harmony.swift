@@ -92,7 +92,10 @@ struct ProgressionStep: Identifiable, Codable, Equatable {
     var duration = 2
     var inversion = 0
 }
+enum HarmonicStyle: String, CaseIterable, Codable { case functional, modal, plateau, drone }
 struct HarmonySettings: Codable, Equatable {
+    var harmonicStyle: HarmonicStyle? = nil
+    var movement: Double? = nil
     var enabled = false
     var unit = HarmonicUnit.turns
     var loop = true
@@ -105,7 +108,8 @@ struct HarmonySettings: Codable, Equatable {
         guard !steps.isEmpty else { return 0 }
         let first = min(max(0,cursor),steps.count - 1)
         guard unit != .manual else { return first }
-        var remaining = max(0, units - anchor)
+        var remaining = max(0, units - anchor) * (0.125 + 0.875 * (movement ?? 1))
+        if movement == 0 { return first }
         if loop { remaining = remaining.truncatingRemainder(dividingBy: Double(steps.reduce(0) { $0 + max(1,$1.duration) })) }
         for offset in 0..<steps.count {
             let index = loop ? (first + offset) % steps.count : min(first + offset, steps.count - 1)
@@ -181,10 +185,70 @@ struct HarmonyVoiceConfig: Equatable {
     var low: Int
     var high: Int
     var maximumNotes: Int
+    var holdCommon = false
+    var newNotes = 3
 }
 struct HarmonyVoiceData {
     var config: HarmonyVoiceConfig
     var tones: [[Int]]
     var roots: [[Int]]
     var voicings: [[Int]]
+}
+
+/// A bounded, deterministic next-chord scorer. Context supplies cadence direction;
+/// diatonic membership and shared voices supply a musically useful fallback.
+enum ChordSuggestion {
+    static func next(_ settings: HarmonySettings, key: Int, scale: Scale) -> ProgressionStep {
+        let history = settings.steps.compactMap { try? Chord.parse($0.symbol,key:key,scale:scale) }
+        let last = history.last
+        let duration = settings.steps.last?.duration ?? 2
+        let style = settings.harmonicStyle ?? .functional
+        if style == .drone, let step = settings.steps.last {
+            return ProgressionStep(symbol:step.symbol,duration:duration)
+        }
+        if style == .plateau, settings.steps.count >= 2 {
+            // Extend a remembered two/four-chord loop rather than invent a cadence.
+            let span = min(4,settings.steps.count)
+            let step = settings.steps[settings.steps.count % span]
+            return ProgressionStep(symbol:step.symbol,duration:duration)
+        }
+        let degrees = scale.degrees.count >= 7 ? Array(scale.degrees.prefix(7)) : Scale.major.degrees
+        let names = ["C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"]
+        let suffix: [ChordQuality:String] = [.major:"",.minor:"m",.diminished:"dim",.augmented:"aug",.sus2:"sus2",.sus4:"sus4",.major7:"maj7",.minor7:"m7",.dominant7:"7",.halfDiminished7:"m7b5",.diminished7:"dim7"]
+        var candidates: [Chord] = []
+        for i in degrees.indices {
+            let intervals = [0,2,4,6].map { offset in pitchClass(degrees[(i+offset)%degrees.count] + ((i+offset)/degrees.count)*12 - degrees[i]) }
+            let quality = ChordQuality.allCases.filter { $0.intervals.count == 4 }.min {
+                Set($0.intervals).symmetricDifference(intervals).count < Set($1.intervals).symmetricDifference(intervals).count
+            } ?? .major7
+            candidates.append(Chord(root:pitchClass(key+degrees[i]),quality:quality))
+        }
+        if style == .functional { candidates.append(Chord(root:pitchClass(key+7),quality:.dominant7)) }
+        let tonic = candidates[0]
+        func score(_ chord: Chord) -> Int {
+            guard let last else { return chord == tonic ? 100 : 0 }
+            let shared = Set(chord.pitchClasses).intersection(last.pitchClasses).count
+            var score = shared * (style == .modal ? 7 : 2)
+            score -= history.suffix(3).filter { $0 == chord }.count * 5
+            if chord == last { score -= 30 }
+            if style == .functional {
+                let root = pitchClass(last.root-key)
+                if root == 7 && chord.root == pitchClass(key) { score += 100 }
+                if root == 2 && chord.root == pitchClass(key+7) { score += 80 }
+                if root == 0 && chord.root == pitchClass(key+5) { score += 30 }
+                if root == 5 && chord.root == pitchClass(key+7) { score += 30 }
+                if pitchClass(last.root-chord.root) == 7 { score += 12 }
+                if history.count >= 3 && chord.root == pitchClass(key) { score += 15 }
+            } else {
+                if chord.root == pitchClass(key) { score += 10 }
+                if chord.quality == .dominant7 && chord.root == pitchClass(key+7) { score -= 20 }
+            }
+            return score
+        }
+        let chosen = candidates.enumerated().max { a,b in
+            let x=score(a.element),y=score(b.element)
+            return x == y ? a.offset > b.offset : x < y
+        }!.element
+        return ProgressionStep(symbol:names[chosen.root] + (suffix[chosen.quality] ?? ""),duration:duration)
+    }
 }

@@ -14,8 +14,11 @@ struct SoundNoisePanel: View {
                 }.buttonStyle(.plain)
                     .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 Spacer()
-                Button("harmony demo", action: session.addHarmonyDemo)
-                    .disabled(session.running || session.tracks.count > Session.maximumTracks - 3)
+                Menu("demos") {
+                    ForEach(HarmonyDemo.allCases, id: \.self) { demo in
+                        Button(demo.rawValue) { session.addDemo(demo) }
+                    }
+                }.disabled(session.running || session.fault || session.tracks.count > Session.maximumTracks - 3)
                 AddInstrumentButtons(session: session)
             }
             if expanded {
@@ -344,7 +347,7 @@ struct InternalPanel: View {
                     knob("Decay", $track.internalSettings.decay)
                     knob("Release", $track.internalSettings.release)
                     knob("Noise mix", $track.internalSettings.noiseMix)
-                    if track.internalSettings.sound == .chipLead { knob("Pulse width", $track.internalSettings.duty) }
+                    if [.chipLead,.velvetPulse].contains(track.internalSettings.sound) { knob("Pulse width", $track.internalSettings.duty) }
                 }
                 Text(track.internalSettings.sound.percussion
                      ? "One-shot percussion. Attack is fixed; Decay shapes the hit. Noise mix adds texture. Use separate tracks for overlapping drums."

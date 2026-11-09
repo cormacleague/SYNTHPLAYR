@@ -81,3 +81,12 @@ extension Session {
 extension Track {
     var mix:TrackMix {get {mixer ?? TrackMix()} set {mixer=newValue}}
 }
+
+// The requested mask previews an essence while stopped. PlaybackDisplay supplies
+// the latched mask during playback, so a queued style edit cannot mislabel its ring.
+extension Track {
+    var essenceMask: [Bool]? {
+        guard let d=dance, d.family != .off else { return nil }
+        return d.family.rhythm(d.style).map { $0 > 0 }
+    }
+}

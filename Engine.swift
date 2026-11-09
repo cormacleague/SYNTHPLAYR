@@ -109,6 +109,7 @@ struct Voice {
     var coinProbability: Double? = nil
     var harmonicBias: Double? = nil
     var muted = false
+    var essenceMask: [Bool]? = nil
     var ensembleMask: [Bool]? = nil
     var ensembleBeat = 0.25
     var ensembleIndex: Int? = nil
@@ -225,6 +226,19 @@ final class Engine {
         stateLock.lock(); defer { stateLock.unlock() }
         decisionConfig = config; decisionRoutes = routes
     }
+    private var danceRequested: [Route: DanceSettings] = [:]
+    private var danceStates: [Route: DanceRuntime] = [:]
+    private var bent: Set<Route> = []
+    private var danceRoot = 0
+    func installDance(_ settings: [Route: DanceSettings], root: Int) {
+        stateLock.lock(); defer { stateLock.unlock() }
+        danceRequested = settings; danceRoot = root
+    }
+    private func centerBend(_ route: Route) -> Bool {
+        guard bent.contains(route) else { return true }
+        guard send(route, [0xE0 | route.channel, 0, 64]) else { return false }
+        bent.remove(route); return true
+    }
     private var harmony: HarmonyPlan?
     private var harmonyVoices: [Route: HarmonyVoiceData] = [:]
 
@@ -286,6 +300,8 @@ final class Engine {
             for note in (held[route] ?? []).sorted() {
                 if !release(route, note: note) { clockFailed = true; return false }
             }
+            guard centerBend(route) else { clockFailed = true; return false }
+            danceStates.removeValue(forKey: route)
             harmonyVoices.removeValue(forKey: route)
         }
         let survivors = Set(storedVoices.map(\.route))
@@ -368,6 +384,12 @@ final class Engine {
         hits = []
         for index in storedVoices.indices {
             var voice = storedVoices[index]
+            let requested = danceRequested[voice.route] ?? DanceSettings()
+            if requested.family != .off || danceStates[voice.route] != nil {
+                guard tickDance(&voice, requested: requested, now: now) else { return false }
+                storedVoices[index] = voice
+                if requested.family != .off || danceStates[voice.route] != nil { continue }
+            }
             if voice.ensembleMask != nil {
                 if voice.ensembleIndex == nil { voice.ensembleIndex=max(0,Int(ceil(musicalClock.beats/voice.ensembleBeat-0.000001))) }
                 let i=voice.ensembleIndex!
@@ -380,8 +402,9 @@ final class Engine {
             if chanceActive && voice.queuedDecision == nil { voice.queuedDecision = noteChance.decide(random: &voice.decisionRandom) }
             let decision = chanceActive ? voice.queuedDecision ?? NoteDecision() : NoteDecision()
             let chordRole = harmony != nil && harmonyVoices[voice.route]?.config.role == .chords
+            let commonHold = chordRole && harmonyVoices[voice.route]?.config.holdCommon == true
             let sustaining = !voice.muted && decision.action == .sustain && held[voice.route]?.isEmpty == false
-            if !sustaining, let notes = held[voice.route], (voice.muted || now >= voice.releaseAt || (!chordRole && now >= voice.next)) {
+            if !sustaining, let notes = held[voice.route], (voice.muted || (!commonHold && now >= voice.releaseAt) || (!chordRole && now >= voice.next)) {
                 for note in notes.sorted() { guard release(voice.route, note: note) else { return false } }
             }
             if now >= voice.next {
@@ -475,11 +498,23 @@ final class Engine {
                         default: break
                         }
                     }
+                    if commonHold, let old = held[voice.route], !old.isEmpty {
+                        let target = Set(sounding)
+                        let shared = old.intersection(target)
+                        let limit = Int.random(in: 1...max(1, min(3, harmonyVoices[voice.route]?.config.newNotes ?? 3)), using: &voice.random)
+                        let additions = target.subtracting(old).sorted { a,b in
+                            old.map { abs($0-a) }.min()! < old.map { abs($0-b) }.min()!
+                        }
+                        // Keep shared notes and enough old voices to replace at most the selected count.
+                        let retained = shared.union(old.subtracting(shared).sorted().prefix(max(0, old.count-shared.count-limit)))
+                        sounding = Array(retained.union(additions.prefix(min(limit,4-retained.count)))) .sorted()
+                    }
+                    let shared = commonHold ? (held[voice.route] ?? []).intersection(sounding) : Set<Int>()
                     if let oldNotes = held[voice.route] {
-                        for old in oldNotes.sorted() { guard release(voice.route, note: old) else { return false } }
+                        for old in oldNotes.subtracting(shared).sorted() { guard release(voice.route, note: old) else { return false } }
                     }
                     // Retain each note before sending, including a partially delivered chord.
-                    for pitch in sounding {
+                    for pitch in sounding where !shared.contains(pitch) {
                         held[voice.route, default: []].insert(pitch)
                         guard send(voice.route, [0x90 | voice.route.channel, UInt8(pitch), UInt8(max(1, min(127, velocity)))]) else { return false }
                     }
@@ -522,6 +557,8 @@ final class Engine {
         for (route, notes) in Array(held) {
             for note in notes.sorted() { if !release(route, note: note) { success = false } }
         }
+        for route in Array(bent) { if !centerBend(route) { success = false } }
+        danceStates.removeAll()
         if panic {
             for (route, profile) in used {
                 for control in profile.panicCC {
@@ -538,5 +575,121 @@ final class Engine {
         storedVoices.removeAll()
         held.removeAll()
         used.removeAll()
+        bent.removeAll(); danceStates.removeAll()
+    }
+}
+
+extension Engine {
+    private func tickDance(_ voice: inout Voice, requested: DanceSettings, now: Double) -> Bool {
+        let route = voice.route
+        let beat = musicalClock.beats
+        var state = danceStates[route] ?? DanceRuntime(settings: requested, root: danceRoot,
+            nextStep: Int(ceil(beat * 4 - 0.000001)), random: voice.pitchRandom)
+        func silence() -> Bool {
+            for note in (held[route] ?? []).sorted() { if !release(route, note: note) { return false } }
+            return centerBend(route)
+        }
+        if requested.family == .off {
+            guard silence() else { return false }
+            danceStates.removeValue(forKey: route)
+            voice.essenceMask = nil
+            voice.next = now + voice.interval; voice.releaseAt = now
+            return true
+        }
+        if voice.muted { state.events.removeAll(); guard silence() else { return false } }
+        // Latch musical edits on the next cycle; routing/mute/removal remain immediate.
+        let cycle = state.settings.family.rhythm(state.settings.style).count
+        let current = Int(floor(beat * 4 + 0.000001))
+        if current >= state.nextStep {
+            // Skip missed steps after sleep instead of bursting stale notes.
+            if current > state.nextStep + 1 { state.events.removeAll(); guard silence() else { return false }; state.nextStep = current }
+            let step = state.nextStep
+            if step % cycle == 0 { state.settings = requested; state.root = danceRoot }
+            let c = state.settings
+            let rhythm = c.family.rhythm(c.style)
+            let length = rhythm.count
+            let position = step % length
+            let phraseCycle = (step / length) % max(1,c.phrase)
+            let answering = phraseCycle >= max(1,c.phrase / 2)
+            let responseActive = Double((step / (length * max(1,c.phrase))) % 10) / 10 < c.response
+            let space = responseActive && ((c.part == .lead && answering) || (c.part == .response && !answering))
+            let weight = rhythm[position]
+            let draw = Double.random(in: 0..<1, using: &state.random)
+            let slow = [.aquatic,.lullaby,.modalDrone].contains(c.family)
+            let active = weight >= 2 || (weight == 1 && draw < 0.25 + c.complexity * 0.75) || (!slow && weight == 0 && draw < c.complexity * c.intensity * 0.25)
+            let start = Double(step) / 4
+            if !voice.muted && !space && active && (c.part != .drone || (position == 0 && c.drone > 0)) {
+                let mode = c.family.modal ? c.mode.semitones : (c.collection ?? c.family.defaultScale).degrees
+                let motif = c.family.motif(c.style)
+                // Sparse families advance the melody per sounded cell, not per silent step.
+                let cell = slow ? position / (c.family == .lullaby ? 4 : 8) + (step / length) * 4 : position
+                var degree = motif[cell % motif.count]
+                if draw < c.variation { degree += Int.random(in: -1...2, using: &state.random) }
+                if c.part == .heterophony { degree += position % 3 == 0 ? 1 : 0 }
+                if c.part == .response { degree = max(0,4-degree) }
+                if c.part == .drone { degree = 0 }
+                if c.part == .ostinato { degree = motif[cell % motif.count] == 0 ? 0 : min(4,mode.count-1) }
+                degree = (degree % mode.count + mode.count) % mode.count
+                let rootBase = voice.notes.min() ?? voice.profile.range.lowerBound
+                let tonic = rootBase + pitchClass(state.root-rootBase)
+                let candidates = voice.notes.isEmpty ? [tonic] : voice.notes
+                let low = candidates.min()!, high = candidates.max()!
+                var note = tonic + (c.part == .drone && c.fifth == true ? 7 : mode[degree]) + ((c.intensity > 0.7 && phraseCycle == c.phrase-1) || (c.family == .whimsy && answering) ? 12 : 0)
+                while note > high && note-12 >= low { note -= 12 }
+                note = max(low,min(high,note))
+                // Phase8 receives slot triggers only, never inferred tuning or pitch bend.
+                if voice.profile == .phase8 { note = candidates[position % candidates.count] }
+                let bendOK = c.bendReady && route.endpoint != UInt32.max && voice.profile != .phase8
+                let tuning = bendOK && c.family.modal && c.microtonal ? c.mode.cents(degree)/100 : 0
+                let velocity = c.family == .acid ? Int(70 + (weight == 3 ? 55*c.accent : 0)) : 65 + Int(c.intensity*35) + (weight == 3 ? 20 : 0)
+                let duration = c.part == .drone ? Double(length)/4*c.drone : c.family == .aquatic ? 1.6 : c.family == .lullaby ? 0.65 : c.family == .modalDrone ? 1.8 : 0.2
+                let ornament = ![.acid,.aquatic,.modalDrone,.lullaby].contains(c.family) && [.lead,.response,.heterophony].contains(c.part) && voice.profile != .phase8 && draw < c.ornament
+                if ornament {
+                    let neighbor = max(low,min(high,note + (position % 2 == 0 ? 1 : -1)))
+                    // Alternating grace, trill, repeated articulation and short scale run.
+                    let pitches = position % 4 == 0 ? [neighbor,note,neighbor,note] : position % 4 == 1 ? [note,note] : position % 4 == 2 ? [max(low,note-2),max(low,note-1),note] : [neighbor,note]
+                    for (i,pitch) in pitches.enumerated() {
+                        state.events.append(DanceEvent(beat:start+Double(i)*0.035,note:pitch,velocity:velocity,bend:i == pitches.count-1 ? tuning : 0))
+                    }
+                } else {
+                    state.events.append(DanceEvent(beat:start,note:note,velocity:velocity,bend:tuning))
+                }
+                if bendOK && draw < (c.family == .acid ? c.slide : c.bend) {
+                    // One held voice, channel-wide bend; never bend a chord or a second voice.
+                    for i in 1...4 {
+                        let offset = min(Double(c.bendRange), c.bend * 2) * Double(i)/4
+                        state.events.append(DanceEvent(beat:start+0.10+Double(i)*0.015,bend:tuning+offset))
+                    }
+                }
+                state.events.append(DanceEvent(beat:start+duration,release:true))
+            }
+            state.nextStep = current + 1
+        }
+        voice.step = current + 1
+        voice.essenceMask = state.settings.family.rhythm(state.settings.style).map { $0 > 0 }
+        state.events.sort { $0.beat < $1.beat }
+        while let event = state.events.first, event.beat <= beat + 0.000001 {
+            state.events.removeFirst()
+            if event.release { guard silence() else { return false }; continue }
+            if let note = event.note {
+                guard silence() else { return false }
+                if state.settings.bendReady && route.endpoint != UInt32.max && voice.profile != .phase8 {
+                    guard sendBend(route, semitones:event.bend, range:state.settings.bendRange) else { return false }
+                }
+                held[route,default:[]].insert(note)
+                guard send(route,[0x90 | route.channel,UInt8(note),UInt8(max(1,min(127,event.velocity)))]) else { return false }
+                voice.previous = note
+                hits.append(route); if pendingHits.count < 512 { pendingHits.append(route) }
+            } else if held[route]?.isEmpty == false {
+                guard sendBend(route,semitones:event.bend,range:state.settings.bendRange) else { return false }
+            }
+        }
+        danceStates[route] = state
+        return true
+    }
+    private func sendBend(_ route: Route, semitones: Double, range: Int) -> Bool {
+        let value = max(0,min(16383,8192 + Int(semitones / Double(max(1,range)) * 8192)))
+        bent.insert(route) // retain on failure so panic retries the reset
+        return send(route,[0xE0 | route.channel,UInt8(value & 127),UInt8(value >> 7)])
     }
 }

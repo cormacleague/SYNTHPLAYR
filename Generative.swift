@@ -159,3 +159,133 @@ struct MotionRuntime {
         return result
     }
 }
+
+// Deliberately small, maqam-inspired pitch collections, not complete maqam/seyir models.
+// Keep the original raw values and storage keys for 0.8.6 session compatibility.
+enum DanceFamily: String, CaseIterable, Codable {
+    case off, acid, modalDance = "modal dance", modalDrone = "modal drone"
+    case whimsy = "cosmic whimsy", aquatic = "aquatic dream", jungle = "jungle clockwork", lullaby = "starlit lullaby"
+    var modal: Bool { self == .modalDance || self == .modalDrone || self == .acid }
+    var defaultScale: Scale {
+        switch self {
+        case .whimsy: .wholeTone
+        case .aquatic: .dorian
+        case .jungle: .mixolydian
+        case .lullaby: .majorPentatonic
+        default: .minor
+        }
+    }
+    func rhythm(_ style: DanceStyle) -> [Int] {
+        switch self {
+        case .acid: [3,1,0,1,2,0,1,1,3,0,1,0,2,1,0,1]
+        case .modalDance: style.rhythm
+        case .modalDrone: [3] + Array(repeating:0,count:63)
+        case .whimsy: [3,0,1,0,0,2,1,0,3,0,0,1,2,1,0,0]
+        case .aquatic: [3,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0]
+        case .jungle: [3,0,1,2,0,0,2,0,1,0,2,0,3,0,1,0]
+        case .lullaby: [3,0,0,0,1,0,0,0,2,0,0,0,1,0,0,0,3,0,0,0,1,0,0,0]
+        case .off: [0]
+        }
+    }
+    func motif(_ style: DanceStyle) -> [Int] {
+        switch self {
+        case .acid: [0,0,4,0,2,0,6,4]
+        case .modalDance: style.motif
+        case .modalDrone: [0,4,0,3]
+        case .whimsy: [0,3,1,5,2,4,1,0]
+        case .aquatic: [0,2,4,5,4,2,1,0]
+        case .jungle: [0,4,1,4,2,5,1,3]
+        case .lullaby: [0,1,2,4,3,2,1,0]
+        case .off: [0]
+        }
+    }
+    var description: String {
+        switch self {
+        case .off: "use the track's regular sequence"
+        case .acid: "repeating bass cells, rests, accents and bend slides"
+        case .modalDance: "ornamental modal leads with distinct regional rhythm sketches"
+        case .modalDrone: "long tonic pedals, sparse color notes and slow breathing phrases"
+        case .whimsy: "odd little questions, whole-tone color and octave answers"
+        case .aquatic: "slow arches, open space and gently overlapping layers across tracks"
+        case .jungle: "interlocking syncopation, mallet-like ostinatos and playful pickups"
+        case .lullaby: "pentatonic music-box phrases in a lilting six-beat cycle"
+        }
+    }
+}
+enum DanceStyle: String, CaseIterable, Codable {
+    case gulf = "gulf mizmar-inspired", kurdish = "kurdish zurna-inspired", levant = "levantine dabke"
+    case electronic = "electronic dabke", crossover = "afro house / middle eastern"
+    var rhythm: [Int] {
+        switch self {
+        case .gulf: [3,0,1,0,2,1,0,1,3,0,1,2]
+        case .kurdish: [3,1,0,2,1,0,3,1,2,0,1,1,3,0]
+        case .levant: [3,0,1,1,2,0,1,0,3,1,0,2,1,0,1,0]
+        case .electronic: [3,1,1,0,2,1,1,1,3,1,0,1,2,1,1,1]
+        case .crossover: [3,0,0,1,2,0,1,0,3,0,1,0,2,1,0,1]
+        }
+    }
+    var motif: [Int] {
+        switch self {
+        case .gulf: [0,1,0,3,2,1,0,0]
+        case .kurdish: [4,4,3,2,3,1,2,0]
+        case .levant: [0,2,3,2,1,1,0,0]
+        case .electronic: [0,0,4,3,2,3,1,0]
+        case .crossover: [0,4,2,4,0,3,2,1]
+        }
+    }
+}
+enum MaqamColor: String, CaseIterable, Codable {
+    case hijaz, bayati, rast, kurd
+    var semitones: [Int] {
+        switch self {
+        case .hijaz: [0,1,4,5,7,8,10]
+        case .bayati: [0,2,3,5,7,8,10]
+        case .rast: [0,2,4,5,7,9,11]
+        case .kurd: [0,1,3,5,7,8,10]
+        }
+    }
+    func cents(_ degree: Int) -> Double {
+        switch self {
+        case .bayati: degree == 1 ? -50 : 0
+        case .rast: [2,6].contains(degree) ? -50 : 0
+        default: 0
+        }
+    }
+}
+enum DancePart: String, CaseIterable, Codable { case lead, response, heterophony, drone, ostinato, percussion }
+struct DanceSettings: Codable, Equatable {
+    var family = DanceFamily.off
+    var collection: Scale? = nil
+    var fifth: Bool? = nil
+    var style = DanceStyle.levant
+    var mode = MaqamColor.hijaz
+    var part = DancePart.lead
+    var ornament = 0.4
+    var complexity = 0.5
+    var intensity = 0.5
+    var bend = 0.25
+    var microtonal = false
+    var bendReady = false
+    var response = 0.5
+    var phrase = 4 // cycles
+    var drone = 0.7
+    var variation = 0.3
+    var accent = 0.6
+    var slide = 0.3
+    var bendRange = 2 // must match receiver; never send unsolicited RPN configuration
+    var values: [Double] { [ornament,complexity,intensity,bend,response,drone,variation,accent,slide] }
+}
+struct DanceEvent {
+    var beat: Double
+    var note: Int? = nil
+    var velocity = 88
+    var bend = 0.0 // semitones
+    var release = false
+}
+struct DanceRuntime {
+    var settings = DanceSettings()
+    var root = 0
+    var nextStep = 0
+    var events: [DanceEvent] = []
+    var random = PhraseRandom()
+}

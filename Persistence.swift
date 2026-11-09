@@ -8,7 +8,7 @@ struct SessionDocument: Codable {
         var uniqueID: Int32
     }
     var formatVersion = 1
-    var appVersion = "0.8.5"
+    var appVersion = "0.8.7"
     var snapshot: Session.Snapshot
     var hardwareBindings: [Binding] = []
 
@@ -27,6 +27,10 @@ struct SessionDocument: Codable {
             try check((0...127).contains(t.low) && (t.low...127).contains(t.high) && [1,2,4].contains(t.division), "pitch range/subdivision")
             try check((1...32).contains(t.ring.steps) && (0...t.ring.steps).contains(t.ring.hits) && (0..<t.ring.steps).contains(t.ring.rotation), "ring")
             try check(normalized([t.density,t.chordBias]) && (0.05...0.95).contains(t.gate), "track parameters")
+            if let d=t.dance {
+                try check(normalized(d.values) && (2...8).contains(d.phrase) && (1...12).contains(d.bendRange), "dance settings")
+            }
+            try check(t.newNotes.map { (1...3).contains($0) } ?? true, "common-tone articulation")
             let n=t.noise
             try check(normalized([n.pitch,n.rhythm,n.velocity,n.vibes,n.outside,n.spread,n.center]), "noise amounts")
             try check(n.motif.count == 8 && n.motif.allSatisfy { (0...15).contains($0) }, "motif")
@@ -59,6 +63,7 @@ struct SessionDocument: Codable {
         try check(normalized([d.headsProbability]) && [4,6,8,10,12,20].contains(d.sides), "coin/die")
         try check(d.faces.count == 20 && !d.faces.contains(.die) && d.degrees.count == 20 && d.degrees.allSatisfy { (0...127).contains($0) }, "die mappings")
         let h=s.harmony
+        try check(h.movement.map { normalized([$0]) } ?? true, "harmonic movement")
         try check((1...32).contains(h.steps.count) && (0..<h.steps.count).contains(h.cursor), "progression")
         try check((-12...12).contains(h.transpose) && h.anchor.isFinite && (0...1e12).contains(h.anchor), "harmony position")
         try check(Set(h.steps.map(\.id)).count == h.steps.count, "chord identities")

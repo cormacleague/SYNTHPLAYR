@@ -4,6 +4,8 @@ import os
 enum InternalSound: String, CaseIterable, Identifiable, Codable {
     case profile = "Profile preview", keys = "Soft keys", bass = "Warm bass", pluck = "Pluck", pad = "Soft pad"
     case chipLead = "Chip pulse", chipBass = "Chip triangle", chipPluck = "Digital pluck"
+    case consoleBass = "console bass", velvetPulse = "velvet pulse", fmBell = "fm glass bell"
+    case marimba = "pixel marimba", choir = "cloud choir"
     case kick = "Kick", snare = "Noise snare", hat = "Closed hat", openHat = "Open hat"
     case clap = "Noise clap", shaker = "Noise shaker", tom = "Tom", noise = "Filtered noise", pinkNoise = "Pink noise", brownNoise = "Brown noise"
     var id: Self { self }
@@ -23,7 +25,7 @@ struct InternalSettings: Codable {
 
 /// A small sound for each track profile. It previews notes and rhythm, not the hardware's tone.
 struct PreviewPatch {
-    enum Wave { case saw, square, bell, sine, triangle, digital, pad, kick, snare, hat, clap, shaker, tom, noise, pink, brown }
+    enum Wave { case saw, square, bell, sine, triangle, digital, pad, consoleBass, velvetPulse, fmBell, marimba, choir, kick, snare, hat, clap, shaker, tom, noise, pink, brown }
     var wave: Wave
     var attack: Double // Seconds to full level.
     var decay: Double // Seconds to fall 60 dB toward `sustain`.
@@ -56,6 +58,11 @@ struct PreviewPatch {
         case .chipLead: wave = .square
         case .chipBass: wave = .triangle
         case .chipPluck: wave = .digital
+        case .consoleBass: wave = .consoleBass
+        case .velvetPulse: wave = .velvetPulse
+        case .fmBell: wave = .fmBell
+        case .marimba: wave = .marimba
+        case .choir: wave = .choir
         case .keys: wave = .sine
         case .bass: wave = .square
         case .pad: wave = .pad
@@ -72,11 +79,11 @@ struct PreviewPatch {
         let drum = settings.sound.percussion
         let decay = settings.sound == .hat ? 0.04 + settings.decay * 0.25
             : settings.sound == .openHat ? 0.3 + settings.decay * 2 : 0.1 + settings.decay * 2
-        return PreviewPatch(wave: wave, attack: drum ? 0.001 : 0.002 + settings.attack * (settings.sound == .pad || settings.sound == .noise || settings.sound == .pinkNoise || settings.sound == .brownNoise ? 8 : 1.2),
-                            decay: decay, sustain: drum || settings.sound == .pluck || settings.sound == .chipPluck ? 0 : 0.55,
-                            release: drum ? 0.1 : 0.03 + settings.release * (settings.sound == .pad || settings.sound == .noise || settings.sound == .pinkNoise || settings.sound == .brownNoise ? 12 : 1.8),
+        return PreviewPatch(wave: wave, attack: drum ? 0.001 : 0.002 + settings.attack * (settings.sound == .pad || settings.sound == .choir || settings.sound == .noise || settings.sound == .pinkNoise || settings.sound == .brownNoise ? 8 : 1.2),
+                            decay: decay, sustain: drum || settings.sound == .pluck || settings.sound == .chipPluck || settings.sound == .fmBell || settings.sound == .marimba ? 0 : 0.55,
+                            release: drum ? 0.1 : 0.03 + settings.release * (settings.sound == .pad || settings.sound == .choir || settings.sound == .noise || settings.sound == .pinkNoise || settings.sound == .brownNoise ? 12 : 1.8),
                             cutoff: 100 * pow(160, settings.tone), level: settings.level * 0.4,
-                            noiseMix: settings.noiseMix, duty: settings.sound == .chipLead ? 0.1 + settings.duty * 0.8 : 0.5)
+                            noiseMix: settings.noiseMix, duty: (settings.sound == .chipLead || settings.sound == .velvetPulse) ? 0.1 + settings.duty * 0.8 : 0.5)
     }
 
 }
@@ -195,6 +202,24 @@ private struct SynthVoice {
         age += 1 / sampleRate
         let sample: Double
         switch wave {
+        case .consoleBass:
+            let triangle = 1 - 4 * abs(phase - 0.5)
+            sample = 0.75 * (triangle * 15).rounded() / 15 + 0.2 * sin(2 * .pi * partialPhase)
+            partialPhase = (partialPhase + step * 0.5).truncatingRemainder(dividingBy:1)
+        case .velvetPulse:
+            let half = (phase + 1 - duty).truncatingRemainder(dividingBy:1)
+            sample = 0.55 * ((phase < duty ? 1 : -1) + blep(phase) - blep(half)) + 0.3 * sin(2 * .pi * phase)
+        case .fmBell:
+            let index = step < 0.04 ? 1.6 * exp(-age * 6) : 0
+            sample = sin(2 * .pi * phase + index * sin(2 * .pi * partialPhase))
+            partialPhase = (partialPhase + step * 2).truncatingRemainder(dividingBy:1)
+        case .marimba:
+            sample = sin(2 * .pi * phase) + (step * 4 < 0.45 ? 0.45 * exp(-age * 22) * sin(8 * .pi * phase) : 0)
+        case .choir:
+            let breath = 0.75 + 0.12 * sin(age * 2 * .pi * 0.7)
+            sample = breath * (0.55 * sin(2 * .pi * phase) + 0.3 * sin(2 * .pi * partialPhase)
+                + (step * 3 < 0.45 ? 0.12 * sin(6 * .pi * phase) : 0))
+            partialPhase = (partialPhase + step * 1.003).truncatingRemainder(dividingBy:1)
         case .triangle: sample = 1 - 4 * abs(phase - 0.5)
         case .digital: sample = (sin(2 * .pi * phase) * 15).rounded() / 15
         case .sine:

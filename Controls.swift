@@ -435,7 +435,14 @@ struct TrackStrip: View {
                     Text("set Matriarch VOICE MODE to 4; envelopes/filter are shared").font(.caption).foregroundColor(.secondary)
                 }
             }.disabled(fault || track.profile == .phase8 || (track.usesPreview && track.internalSettings.sound.percussion))
-            if let beatMask { Text("Beat pattern · \(beatMask.count) positions · hit chance may skip hits").font(.caption).foregroundColor(.mint) }
+            if track.profile == .matriarch && track.harmonyRole == .chords {
+                Toggle("hold shared notes across chords", isOn: Binding(get: { track.holdCommon ?? false }, set: { track.holdCommon = $0 }))
+                Picker("new notes per transition", selection: Binding(get: { track.newNotes ?? 3 }, set: { track.newNotes = $0 })) {
+                    Text("1").tag(1); Text("1–2").tag(2); Text("1–3").tag(3)
+                }
+            }
+            DanceControls(track: $track).disabled(fault)
+            if let beatMask { Text("\((track.dance?.family ?? .off) != .off ? "essence cycle" : "beat pattern") · \(beatMask.count) positions · generated variations may add or skip hits").font(.caption).foregroundColor(.mint) }
             ringControls
             Toggle("mute", isOn: $track.muted).disabled(fault)
             Toggle("use coin / dice chain", isOn: $track.useChance).disabled(fault)
@@ -519,6 +526,65 @@ struct LiveRingView: View {
     @ObservedObject var display: PlaybackDisplay
     var mask: [Bool]? = nil
     var body: some View {
-        RingView(ring: ring, playhead: enabled ? display.positions[route] : nil, accent: accent, mask: mask)
+        RingView(ring: ring, playhead: enabled ? display.positions[route] : nil, accent: accent, mask: display.essenceMasks[route] ?? mask)
+    }
+}
+
+struct DanceControls: View {
+    @Binding var track: Track
+    private var settings: Binding<DanceSettings> {
+        Binding(get: { track.dance ?? DanceSettings() }, set: { track.dance = $0 })
+    }
+    var body: some View {
+        DisclosureGroup("essence") {
+            VStack(alignment: .leading) {
+                Picker("essence", selection: settings.family) {
+                    ForEach(DanceFamily.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if settings.wrappedValue.family != .off {
+                    Text(settings.wrappedValue.family.description).font(.caption).foregroundColor(.secondary)
+                    if settings.wrappedValue.family == .modalDance {
+                    Picker("style", selection: settings.style) {
+                        ForEach(DanceStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    }
+                    if settings.wrappedValue.family.modal {
+                    Picker("mode", selection: settings.mode) {
+                        ForEach(MaqamColor.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    } else {
+                        Picker("pitch color", selection: Binding(get: { settings.wrappedValue.collection ?? settings.wrappedValue.family.defaultScale }, set: { settings.wrappedValue.collection = $0 })) {
+                            ForEach(Scale.allCases) { Text($0.label.lowercased()).tag($0) }
+                        }
+                    }
+                    Picker("part", selection: settings.part) {
+                        ForEach(DancePart.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    amount("ornamentation", settings.ornament)
+                    amount("rhythmic complexity", settings.complexity)
+                    amount("melodic intensity", settings.intensity)
+                    amount("pitch-bend depth", settings.bend)
+                    amount("call-response frequency", settings.response)
+                    Stepper("phrase cycles \(settings.wrappedValue.phrase)", value: settings.phrase, in: 2...8)
+                    amount("drone intensity / duration", settings.drone)
+                    if settings.wrappedValue.part == .drone {
+                        Toggle("fifth pedal", isOn:Binding(get:{settings.wrappedValue.fifth ?? false},set:{settings.wrappedValue.fifth = $0}))
+                    }
+                    amount("improvisation", settings.variation)
+                    if settings.wrappedValue.family == .acid {
+                        amount("accent", settings.accent)
+                        amount("slide probability", settings.slide)
+                    }
+                    Toggle("receiver bend range matched", isOn: settings.bendReady)
+                    Stepper("receiver bend range ±\(settings.wrappedValue.bendRange) semitones", value: settings.bendRange, in: 1...12)
+                    if settings.wrappedValue.family.modal { Toggle("microtonal color", isOn: settings.microtonal) }
+                    Text("sirin: lead · matriarch: drone / ostinato · phase8: percussion slots. use separate output/channel per part; match the receiver bend range manually. software preview and phase8 use 12-tet / slot fallback. settings latch each cycle; mute stops immediately.")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+    private func amount(_ label: String, _ value: Binding<Double>) -> some View {
+        HStack { Text(label).frame(width: 165, alignment: .leading); Slider(value:value,in:0...1) }
     }
 }

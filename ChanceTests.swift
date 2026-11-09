@@ -2,6 +2,17 @@ import Foundation
 
 enum ChanceChecks {
     static func run() throws {
+        for demo in HarmonyDemo.allCases {
+            let session=Session(); session.algorhythm.enabled=true; session.addDemo(demo)
+            precondition(session.tracks.count == 4 && !session.algorhythm.enabled)
+            precondition(session.tracks.suffix(3).allSatisfy { $0.enabled && $0.usesPreview })
+            let loaded=try SessionDocument.decode(JSONEncoder().encode(session.document()))
+            precondition(loaded.snapshot.tracks.suffix(3).map { $0.dance } == session.tracks.suffix(3).map { $0.dance })
+        }
+        let full=Session()
+        for _ in 0..<14 { full.addTrack() }
+        let ids=full.tracks.map(\.id); full.addDemo(.aquatic)
+        precondition(full.tracks.map(\.id) == ids)
         var chance=ChanceConfig();chance.enabled=true;chance.headsProbability=1;chance.heads = .up
         var rng=PhraseRandom(state:123)
         for _ in 0..<20 { precondition(chance.decide(random:&rng).action == .up) }

@@ -2,7 +2,15 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.8.5
+## Current milestone: 0.8.7
+
+**Essence** adds game-inspired cosmic whimsy, aquatic dream, jungle clockwork, starlit lullaby and modal drone alongside acid and modal dance. Includes five new internal instruments, seven selectable demos, context-aware next chords, moving essence rings, and teal 8-bit / amber 16-bit pixel themes. See [0.8.7 setup and limits](VERSION-0.8.7.md).
+
+### Previous milestone: 0.8.6
+
+Adds hardware-first harmonic styles, Matriarch common-tone sustain, acid bass and five modal dance generators, also available to internal instruments. See [0.8.6 setup, limits and testing](VERSION-0.8.6.md).
+
+### Previous milestone: 0.8.5
 
 0.8.5 makes Paint, Kelp Forest and Code Rain grow with enabled instruments, with stable per-voice objects and theme-matched control colors. See [0.8.5 notes](VERSION-0.8.5.md), including the remaining closed-app icon limitation.
 
@@ -75,4 +83,4 @@ Development lives in [cormacleague/SYNTHPLAYR](https://github.com/cormacleague/S
 
 Tracks can be added, enabled, disabled and removed during playback. Turn a track off to change its output, profile or channel, then enable it again; other tracks keep playing. Waves and turn-event application use a 20 Hz control loop; note scheduling runs independently, but this is not sample-accurate DAW automation. Turn catch-up after a long sleep is bounded. Internal audio is lightweight four-voice-per-track synthesis, not an emulation of the hardware.
 
-0.8 adds lightweight theory-weighted harmony and tension controls. Neural music models, microtonal output, Phase8 tuning-aware harmony, independent local turns and arbitrary nested chance graphs remain future work. Per-note face mappings are separate from the legacy global Roll/Spin palette behavior. See [0.7 notes](VERSION-0.7.md) for precise behavior and limitations.
+0.8 adds lightweight theory-weighted harmony and tension controls. Neural music models, polyphonic microtonal output, Phase8 tuning-aware harmony, independent local turns and arbitrary nested chance graphs remain future work. Per-note face mappings are separate from the legacy global Roll/Spin palette behavior. See [0.7 notes](VERSION-0.7.md) for precise behavior and limitations.
