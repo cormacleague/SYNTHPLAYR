@@ -85,6 +85,15 @@ struct Route: Hashable {
     let channel: UInt8 // MIDI wire channel, 0–15
 }
 
+struct ModuleProgram: Equatable {
+    var notes: [[Int]] = []
+    var beats = 0.25
+    var gate = 0.65
+    var tie = false
+    var seed: UInt64 = 1
+    var dance: DanceSettings?
+}
+
 struct Voice {
     let route: Route
     let profile: Profile
@@ -116,6 +125,12 @@ struct Voice {
     var swing = 0.0
     var velocityScale = 1.0
 
+    var moduleProgram: ModuleProgram?
+    var pendingModuleProgram: ModuleProgram?
+    var moduleNextBeat: Double?
+    var modulePosition: Int?
+    var pendingModuleNotes: [Int]?
+
     static func pool(_ profile: Profile, transposed: Bool, low: Int, high: Int,
                      root: Int, scale: Scale) -> [Int] {
         if profile == .phase8 { return Array(transposed ? 60...67 : 36...43) }
@@ -134,7 +149,7 @@ struct NoteOnset: Equatable {
 final class NoteActivity {
     private static let onsetsKept = 8
     private let lock = NSLock()
-    private var held: Set<Route> = []
+    private var held: [Route: Set<Int>] = [:]
     private var released: [Route: Double] = [:]
     private var onsets: [Route: [NoteOnset]] = [:]
 
@@ -144,11 +159,14 @@ final class NoteActivity {
         defer { lock.unlock() }
         switch bytes[0] & 0xF0 {
         case 0x90 where bytes[2] > 0: // Velocity 0 is a release, which Phase8 tracks rely on.
-            held.insert(route)
+            held[route, default: []].insert(Int(bytes[1]))
             onsets[route, default: []].append(NoteOnset(note: Int(bytes[1]), time: now))
             if onsets[route]!.count > Self.onsetsKept { onsets[route]!.removeFirst() }
         case 0x80, 0x90:
-            if held.remove(route) != nil { released[route] = now }
+            if held[route]?.remove(Int(bytes[1])) != nil, held[route]?.isEmpty == true {
+                held.removeValue(forKey: route)
+                released[route] = now
+            }
         default:
             break
         }
@@ -158,9 +176,14 @@ final class NoteActivity {
     func level(_ route: Route, at now: Double, fade: Double = 0.25) -> Double {
         lock.lock()
         defer { lock.unlock() }
-        if held.contains(route) { return 1 }
+        if held[route] != nil { return 1 }
         guard let time = released[route] else { return 0 }
         return max(0, 1 - (now - time) / fade)
+    }
+
+    func soundingNotes(_ route: Route) -> [Int] {
+        lock.lock(); defer { lock.unlock() }
+        return (held[route] ?? []).sorted()
     }
 
     /// The most recent note starts on `route`, oldest first.
@@ -304,10 +327,74 @@ final class Engine {
             danceStates.removeValue(forKey: route)
             harmonyVoices.removeValue(forKey: route)
         }
+        let updates = Dictionary(uniqueKeysWithValues: requested.compactMap { voice in
+            voice.moduleProgram == nil ? nil : (voice.route, voice)
+        })
+        for index in storedVoices.indices {
+            guard let update = updates[storedVoices[index].route] else { continue }
+            let changed = storedVoices[index].moduleProgram != update.moduleProgram || storedVoices[index].notes != update.notes
+            storedVoices[index].pendingModuleProgram = changed ? update.moduleProgram : nil
+            storedVoices[index].pendingModuleNotes = changed ? update.notes : nil
+            storedVoices[index].muted = update.muted
+        }
         let survivors = Set(storedVoices.map(\.route))
         for voice in requested where !survivors.contains(voice.route) {
             used[voice.route] = voice.profile
             storedVoices.append(voice)
+        }
+        return true
+    }
+
+    private func tickModule(_ voice: inout Voice, program: ModuleProgram) -> Bool {
+        let route = voice.route
+        let beat = musicalClock.beats
+        let epsilon = 0.000001
+        var active = program
+        let next = voice.moduleNextBeat ?? ceil(beat / active.beats - epsilon) * active.beats
+        voice.moduleNextBeat = next
+        if voice.muted || (!active.tie && beat >= voice.releaseAt) {
+            for note in (held[route] ?? []).sorted() {
+                guard release(route, note: note) else { return false }
+            }
+        }
+        guard beat + epsilon >= next, !active.notes.isEmpty else { return true }
+        var step = Int(floor((beat + epsilon) / active.beats))
+        let cycle = active.notes.count
+        let scheduled = Int((next / active.beats).rounded())
+        if (step % cycle == 0 || step / cycle > scheduled / cycle), let pending = voice.pendingModuleProgram {
+            active = pending
+            voice.moduleProgram = pending
+            voice.notes = voice.pendingModuleNotes ?? voice.notes
+            voice.pendingModuleProgram = nil
+            voice.pendingModuleNotes = nil
+            let boundary = ceil(next / active.beats - epsilon) * active.beats
+            if beat + epsilon < boundary {
+                voice.moduleNextBeat = boundary
+                // A tie switched off must expire even while waiting for the new grid.
+                if !active.tie { voice.releaseAt = beat }
+                return true
+            }
+            step = Int(floor((beat + epsilon) / active.beats))
+        }
+        let position = step % active.notes.count
+        voice.modulePosition = position
+        voice.moduleNextBeat = Double(step + 1) * active.beats
+        guard !voice.muted else { return true }
+        let sounding = Set(active.notes[position])
+        let old = held[route] ?? []
+        let retained = active.tie ? old.intersection(sounding) : []
+        for note in old.subtracting(retained).sorted() {
+            guard release(route, note: note) else { return false }
+        }
+        for note in sounding.subtracting(retained).sorted() {
+            // Track the note before sending, including a partially delivered chord.
+            held[route, default: []].insert(note)
+            guard send(route, [0x90 | route.channel, UInt8(note), 88]) else { return false }
+        }
+        if !sounding.isEmpty {
+            hits.append(route)
+            if pendingHits.count < 512 { pendingHits.append(route) }
+            voice.releaseAt = Double(step) * active.beats + active.beats * active.gate
         }
         return true
     }
@@ -384,6 +471,23 @@ final class Engine {
         hits = []
         for index in storedVoices.indices {
             var voice = storedVoices[index]
+            if let program = voice.moduleProgram {
+                if let dance = program.dance {
+                    let cycle = dance.family.rhythm(dance.style).count
+                    let step = Int(floor(musicalClock.beats * 4 + 0.000001))
+                    if voice.step <= step, step % cycle == 0, let pending = voice.pendingModuleProgram {
+                        voice.moduleProgram = pending
+                        voice.notes = voice.pendingModuleNotes ?? voice.notes
+                        voice.pendingModuleProgram = nil
+                        voice.pendingModuleNotes = nil
+                    }
+                    guard tickDance(&voice, requested: voice.moduleProgram?.dance ?? dance, now: now) else { return false }
+                } else {
+                    guard tickModule(&voice, program: program) else { return false }
+                }
+                storedVoices[index] = voice
+                continue
+            }
             let requested = danceRequested[voice.route] ?? DanceSettings()
             if requested.family != .off || danceStates[voice.route] != nil {
                 guard tickDance(&voice, requested: requested, now: now) else { return false }
@@ -584,7 +688,7 @@ extension Engine {
         let route = voice.route
         let beat = musicalClock.beats
         var state = danceStates[route] ?? DanceRuntime(settings: requested, root: danceRoot,
-            nextStep: Int(ceil(beat * 4 - 0.000001)), random: voice.pitchRandom)
+            nextStep: voice.moduleNextBeat == 0 ? 0 : Int(ceil(beat * 4 - 0.000001)), random: voice.pitchRandom)
         func silence() -> Bool {
             for note in (held[route] ?? []).sorted() { if !release(route, note: note) { return false } }
             return centerBend(route)
@@ -614,7 +718,9 @@ extension Engine {
             let responseActive = Double((step / (length * max(1,c.phrase))) % 10) / 10 < c.response
             let space = responseActive && ((c.part == .lead && answering) || (c.part == .response && !answering))
             let weight = rhythm[position]
-            let draw = Double.random(in: 0..<1, using: &state.random)
+            var moduleRandom = PhraseRandom(state: (voice.moduleProgram?.seed ?? 0) &+ UInt64(step))
+            let draw = voice.moduleProgram == nil ? Double.random(in: 0..<1, using: &state.random)
+                : Double.random(in: 0..<1, using: &moduleRandom)
             let slow = [.aquatic,.lullaby,.modalDrone].contains(c.family)
             let active = weight >= 2 || (weight == 1 && draw < 0.25 + c.complexity * 0.75) || (!slow && weight == 0 && draw < c.complexity * c.intensity * 0.25)
             let start = Double(step) / 4
@@ -624,7 +730,10 @@ extension Engine {
                 // Sparse families advance the melody per sounded cell, not per silent step.
                 let cell = slow ? position / (c.family == .lullaby ? 4 : 8) + (step / length) * 4 : position
                 var degree = motif[cell % motif.count]
-                if draw < c.variation { degree += Int.random(in: -1...2, using: &state.random) }
+                if draw < c.variation {
+                    degree += voice.moduleProgram == nil ? Int.random(in: -1...2, using: &state.random)
+                        : Int.random(in: -1...2, using: &moduleRandom)
+                }
                 if c.part == .heterophony { degree += position % 3 == 0 ? 1 : 0 }
                 if c.part == .response { degree = max(0,4-degree) }
                 if c.part == .drone { degree = 0 }

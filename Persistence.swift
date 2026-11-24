@@ -8,7 +8,7 @@ struct SessionDocument: Codable {
         var uniqueID: Int32
     }
     var formatVersion = 1
-    var appVersion = "0.8.7"
+    var appVersion = "0.9.0"
     var snapshot: Session.Snapshot
     var hardwareBindings: [Binding] = []
 
@@ -59,6 +59,30 @@ struct SessionDocument: Codable {
             try check(e.target.map { ids.contains($0) } ?? true, "turn target")
         }
         if let a=s.algorhythm { try a.validate(trackIDs:ids) }
+        let modules = s.modules ?? []
+        try check(modules.count <= 16 && Set(modules.map(\.id)).count == modules.count, "module identities")
+        let moduleOutputs = modules.flatMap(\.outputs)
+        try check(Set(moduleOutputs.map(\.id)).count == moduleOutputs.count, "module output identities")
+        for module in modules {
+            try check(module.outputs.count <= 16, "module outputs")
+            try check(module.lanes.count == (module.kind == .rhythm ? 3 : 0), "module rhythm lanes")
+            for lane in module.lanes {
+                try check((2...32).contains(lane.ring.steps) && (0...lane.ring.steps).contains(lane.ring.hits)
+                    && (0..<lane.ring.steps).contains(lane.ring.rotation) && (24...96).contains(lane.note)
+                    && lane.overrides.keys.allSatisfy { (0..<lane.ring.steps).contains($0) }, "module rhythm")
+            }
+            let rates: [Double] = module.kind == .rhythm ? [0.25, 0.5, 1] : module.kind.harmonic ? [1, 2, 4, 8, 16] : [0.25]
+            try check(rates.contains(module.pace)
+                && (-12...12).contains(module.register) && (1...4).contains(module.voiceCount)
+                && (0.05...0.95).contains(module.articulation) && normalized([module.variation])
+                && DanceStyle.allCases.indices.contains(module.style), "module controls")
+            try check(module.degrees.count == 4 && module.degrees.allSatisfy { (0...6).contains($0) }
+                && module.inversions.count == 4 && module.inversions.allSatisfy { (0...3).contains($0) }
+                && module.chordLocks.allSatisfy { module.degrees.indices.contains($0) }, "module progression")
+            for output in module.outputs {
+                try check((1...16).contains(output.channel) && (0...4).contains(output.voice) && (0..<max(1, module.lanes.count)).contains(output.lane), "module route")
+            }
+        }
         let d=s.decision
         try check(normalized([d.headsProbability]) && [4,6,8,10,12,20].contains(d.sides), "coin/die")
         try check(d.faces.count == 20 && !d.faces.contains(.die) && d.degrees.count == 20 && d.degrees.allSatisfy { (0...127).contains($0) }, "die mappings")
@@ -92,11 +116,17 @@ extension Session {
             savedTracks[index].vibeValues = [:]
             if !savedTracks[index].usesPreview { savedTracks[index].destination = 0 }
         }
+        var savedModules = modules
+        for i in savedModules.indices {
+            for j in savedModules[i].outputs.indices where !savedModules[i].outputs[j].software {
+                savedModules[i].outputs[j].endpoint = 0
+            }
+        }
         var h = harmony
         h.cursor = min(h.cursor,max(0,h.steps.count - 1)); h.anchor = 0
         let snapshot = Snapshot(tracks: savedTracks, bpm: bpm, root: root, scale: scale, seed: seed, chaos: chaos,
             motions: motions, diceSides: diceSides, rollScope: rollScope, rollSource: rollSource, rollOnHit: rollOnHit,
-            masterTrack: masterTrack, turnEvents: turnEvents, harmony: h, decision: decision, algorhythm: algorhythm)
+            masterTrack: masterTrack, turnEvents: turnEvents, harmony: h, decision: decision, algorhythm: algorhythm, modules: savedModules)
         let document = SessionDocument(snapshot: snapshot, hardwareBindings: bindings)
         try document.validate()
         return document
@@ -118,9 +148,11 @@ extension Session {
         let s=document.snapshot
         capture = Snapshot(tracks: loaded, bpm: s.bpm, root: s.root, scale: s.scale, seed: s.seed, chaos: s.chaos,
             motions: s.motions, diceSides: s.diceSides, rollScope: s.rollScope, rollSource: s.rollSource,
-            rollOnHit: s.rollOnHit, masterTrack: s.masterTrack, turnEvents: s.turnEvents, harmony: s.harmony, decision: s.decision, algorhythm: s.algorhythm)
+            rollOnHit: s.rollOnHit, masterTrack: s.masterTrack, turnEvents: s.turnEvents, harmony: s.harmony, decision: s.decision, algorhythm: s.algorhythm, modules: s.modules)
         restore()
         outputs = available
+        let disconnected = modules.flatMap(\.outputs).filter { !$0.software && $0.hardwareEndpoint(in: available) == nil }.count
+        if disconnected > 0 { message = "Session loaded. Review \(disconnected) module MIDI output(s)."; return }
         message = missing == 0 ? "Session loaded. Press Play when ready." : "Session loaded; \(missing) hardware track(s) need output selection."
     }
 

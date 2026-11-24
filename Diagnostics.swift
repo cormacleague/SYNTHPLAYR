@@ -36,7 +36,7 @@ struct DiagnosticsPanel: View {
                 Button("test note") {
                     guard var track else { return }
                     track.enabled=true;track.density=1;track.euclidean=false;track.division=1
-                    session.play([track],bpm:60,root:session.root,scale:session.scale)
+                    session.play([track],bpm:60,root:session.root,scale:session.scale,includeModules:false)
                     if session.running { let run = session.playbackID; DispatchQueue.main.asyncAfter(deadline:.now()+0.2) { if session.playbackID == run { session.stop() } } }
                 }.disabled(session.running || session.fault || track == nil)
                 if let track, !track.usesPreview, !track.profile.vibeParameters.isEmpty {

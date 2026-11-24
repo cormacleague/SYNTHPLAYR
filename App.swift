@@ -77,6 +77,7 @@ struct Track: Identifiable, Codable {
 
 final class PlaybackDisplay: ObservableObject {
     @Published var positions: [Route: Int] = [:]
+    @Published var pendingModules: Set<Route> = []
     @Published var essenceMasks: [Route: [Bool]] = [:]
     @Published var waveValues: [UUID: Double] = [:]
     var seconds = 0.0
@@ -90,6 +91,11 @@ final class PlaybackDisplay: ObservableObject {
 
 final class Session: ObservableObject {
     let display = PlaybackDisplay()
+    @Published var modules: [InstrumentModule] = []
+    @Published var moduleIssues: [UUID: String] = [:]
+    var moduleScores: [UUID: (key: ModuleScoreKey, notes: [[Int]])] = [:]
+    var modulePatches: [UInt8: InternalSound] = [:]
+    var moduleRoutes: [UUID: Route] = [:]
     @Published var algorhythm = AlgorhythmSettings()
     var ensemble = AlgorhythmRuntime()
     @Published var harmony = HarmonySettings()
@@ -153,13 +159,18 @@ final class Session: ObservableObject {
         let harmony: HarmonySettings
         let decision: ChanceConfig
         var algorhythm: AlgorhythmSettings? = nil
+        var modules: [InstrumentModule]? = nil
     }
     @Published var confirmReset = false
     let midi = MIDI()
     lazy var sendControl: Engine.Send = { [midi, trace] route, bytes in
         let result = midi.send(route, bytes); trace.record(route, bytes, success: result); return result
     }
-    let preview = PreviewSynth()
+    let preview: PreviewSynth
+
+    init(preview: PreviewSynth = PreviewSynth()) {
+        self.preview = preview
+    }
     let activity = NoteActivity()
     let trace = MIDITrace()
     lazy var engine = Engine { [midi, preview, activity, trace] route, bytes in
@@ -175,6 +186,8 @@ final class Session: ObservableObject {
     @Published var message = "Enable a track and choose its output."
     private var timer: Timer?
     private var nextConnectionCheck = 0.0
+    private var playingModules = true
+    private var moduleSoloActive = false
 
     static let maximumTracks = 16
 
@@ -322,7 +335,7 @@ final class Session: ObservableObject {
     func save() {
         capture = Snapshot(tracks: tracks, bpm: bpm, root: root, scale: scale, seed: seed,
                            chaos: chaos, motions: motions, diceSides: diceSides, rollScope: rollScope,
-                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony, decision: decision, algorhythm: algorhythm)
+                           rollSource: rollSource, rollOnHit: rollOnHit, masterTrack: masterTrack, turnEvents: turnEvents, harmony: harmony, decision: decision, algorhythm: algorhythm, modules: modules)
         message = "Captured settings and random seeds."
     }
 
@@ -332,6 +345,9 @@ final class Session: ObservableObject {
         if wasRunning { stop() }
         guard !fault else { return }
         tracks = capture.tracks
+        modules = capture.modules ?? []
+        moduleIssues = [:]
+        moduleRoutes = [:]
         // Hardware can be edited outside the app. Restoring a composition sends no CCs.
         for index in tracks.indices { tracks[index].vibeValues = [:] }
         bpm = capture.bpm
@@ -360,7 +376,7 @@ final class Session: ObservableObject {
         if tracks[index].enabled { engine.rotate(tracks[index].route, to: value) }
     }
 
-    func play(_ tracks: [Track], bpm: Double, root: Int, scale: Scale) {
+    func play(_ tracks: [Track], bpm: Double, root: Int, scale: Scale, includeModules: Bool = true) {
         guard !fault, !running else { return }
         harmony.anchor = 0
         ensemble.reset(seed:seed,weather:algorhythm.weather)
@@ -368,7 +384,9 @@ final class Session: ObservableObject {
             do { _ = try harmony.plan(key: root, scale: scale) }
             catch { message = error.localizedDescription; return }
         }
-        let endpoints = Set(midi.destinations().map(\.id))
+        let available = midi.destinations()
+        if includeModules { outputs = available }
+        let endpoints = Set(available.map(\.id))
         let start = ProcessInfo.processInfo.systemUptime
         var voices: [Voice] = []
         for track in tracks where track.enabled {
@@ -395,13 +413,34 @@ final class Session: ObservableObject {
                                 random: PhraseRandom(state: UInt64(clamping: seed) &+ UInt64(track.previewChannel)),
                                 pitchRandom: PhraseRandom(state: track.pitchSeed), noise: track.noise, chaos: chaos, decisionRandom: PhraseRandom(state: track.pitchSeed ^ 0x4348414E4345), muted: track.muted))
         }
+        var owners: [Route: UUID] = [:]
+        for track in tracks where track.enabled {
+            guard owners.updateValue(track.id, forKey: track.route) == nil else {
+                message = "Give each enabled track its own output and channel."
+                return
+            }
+        }
+        playingModules = includeModules
+        moduleSoloActive = false
+        if includeModules {
+            let assigned = moduleVoices(reserving: voices, tracks: self.tracks, endpoints: available, at: start)
+            voices += assigned.voices.map { assignedVoice in
+                var voice = assignedVoice
+                voice.moduleNextBeat = 0
+                return voice
+            }
+            owners.merge(assigned.owners) { track, _ in track }
+            moduleSoloActive = assigned.soloActive
+            moduleRoutes = assigned.routes
+            moduleIssues = assigned.issues
+        }
         if voices.contains(where: { $0.route.endpoint == PreviewSynth.endpoint }), !preview.start() {
             message = "Preview audio could not start. Check the Mac's sound output."
             return
         }
         guard engine.start(voices) else {
             preview.sleepSoon()
-            message = "Enable at least one track and give each its own output/channel pair."
+            message = "Enable a track or connect an output for a module."
             return
         }
         lastHarmonySettings = nil
@@ -417,9 +456,9 @@ final class Session: ObservableObject {
         lastAutoRoll = -.infinity
         chanceRandom = PhraseRandom(state: UInt64(clamping: seed))
         lastRollSeed = seed
-        liveOwners = Dictionary(uniqueKeysWithValues: tracks.filter(\.enabled).map { ($0.route, $0.id) })
+        liveOwners = owners
         running = true
-        message = "Playing \(voices.count) track(s)."
+        message = modules.isEmpty || !includeModules ? "Playing \(voices.count) track(s)." : "Playing \(voices.count) output(s)."
         nextConnectionCheck = start
         handledTurn = 0
         display.turns = 0
@@ -472,9 +511,12 @@ final class Session: ObservableObject {
         if display.chordIndex != chord { display.chordIndex = chord }
         handleHits(at: now)
         let voices = engine.voices
+        let pending = Set(voices.filter { $0.pendingModuleProgram != nil }.map(\.route))
+        if display.pendingModules != pending { display.pendingModules = pending }
         let masks = Dictionary(uniqueKeysWithValues: voices.compactMap { voice in voice.essenceMask.map { (voice.route,$0) } })
         if display.essenceMasks != masks { display.essenceMasks = masks }
         let positions = Dictionary(uniqueKeysWithValues: voices.compactMap { voice -> (Route, Int)? in
+            if let position = voice.modulePosition { return (voice.route, position) }
             if let mask = voice.essenceMask, !mask.isEmpty { return (voice.route,max(0,voice.step-1) % mask.count) }
             if let mask = voice.ensembleMask, !mask.isEmpty, let next = voice.ensembleIndex, next > 0 {
                 return (voice.route, (next - 1) % mask.count)
@@ -688,6 +730,14 @@ final class Session: ObservableObject {
                 decisionRandom: PhraseRandom(state: track.pitchSeed ^ 0x4348414E4345), muted: track.muted))
             owners[track.route] = track.id
         }
+        if playingModules {
+            let assigned = moduleVoices(reserving: requested, tracks: tracks, endpoints: outputs, at: now)
+            requested += assigned.voices
+            owners.merge(assigned.owners) { track, _ in track }
+            moduleSoloActive = assigned.soloActive
+            moduleRoutes = assigned.routes
+            if moduleIssues != assigned.issues { moduleIssues = assigned.issues }
+        }
         let replacing = Set(owners.keys.filter { liveOwners[$0] != nil && liveOwners[$0] != owners[$0] })
         guard engine.reconcile(requested, replacing: replacing) else {
             stop(panic: true); message = "Track cleanup failed. " + message; return
@@ -718,7 +768,7 @@ final class Session: ObservableObject {
             let beat = algorhythm.beatSettings.part(track) != nil
             engine.expression(track.route,mask:part?.mask,beats:part?.intervalBeats ?? 0.25,
                 swing:beat ? (algorhythm.beatSettings.preset == .trap ? 0 : algorhythm.beatSettings.swing) : part == nil ? 0 : algorhythm.swing,velocity:beat || part == nil ? 1 : 0.5+ensemble.currentWeather.density*0.4)
-            engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos, muted: track.muted)
+            engine.configure(track.route, density: track.density, gate: track.gate, noise: track.noise, chaos: chaos, muted: track.muted || moduleSoloActive)
             if part != nil { engine.modulate(track.route,kind:.chordBias,value:track.chordBias) }
         }
         var mixes = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, blurMix($0)) })
@@ -763,7 +813,7 @@ final class Session: ObservableObject {
         let hasSolo=tracks.contains { $0.enabled && $0.usesPreview && $0.mix.solo }
         for track in tracks {
             var mix=mixes[track.id] ?? track.mix
-            if !track.usesPreview || !track.enabled || track.muted || (hasSolo && !track.mix.solo) {mix.level=0}
+            if !track.usesPreview || !track.enabled || track.muted || moduleSoloActive || (hasSolo && !track.mix.solo) {mix.level=0}
             preview.setMix(channel:track.previewChannel,mix:mix)
         }
         for track in tracks where track.enabled && track.usesPreview {
@@ -793,10 +843,11 @@ final class Session: ObservableObject {
         playheads = [:]
         display.positions = [:]
         display.essenceMasks = [:]
+        display.pendingModules = []
         let clean = engine.stop(panic: panic)
-        for track in tracks where track.usesPreview {
-            _ = preview.send([0xB0 | track.route.channel, panic ? 120 : 123, 0])
-        }
+        let channels = Set(tracks.filter(\.usesPreview).map { $0.route.channel })
+            .union(moduleRoutes.values.filter { $0.endpoint == PreviewSynth.endpoint }.map(\.channel))
+        for channel in channels { _ = preview.send([0xB0 | channel, panic ? 120 : 123, 0]) }
         preview.clearEffects()
         preview.sleepSoon()
         activity.reset()
@@ -856,10 +907,10 @@ struct Player: View {
                 Text("SYNTHPLAYR").font(.system(size: 34, weight: .heavy, design: .monospaced))
                 Spacer()
                 Toggle("configuration", isOn: $showConfiguration).toggleStyle(.button)
-                Picker("layout", selection: $page) { Text("edit").tag(0); Text("perform").tag(1); Text("visualize").tag(2) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 270)
+                Picker("layout", selection: $page) { Text("edit").tag(0); Text("perform").tag(1); Text("visualize").tag(2); Text("modules").tag(3) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 352)
             }
-            Text("generative sound playground   /   0.8.7").font(.caption.monospaced()).foregroundColor(.secondary)
+            Text("generative sound playground   /   0.9.0").font(.caption.monospaced()).foregroundColor(.secondary)
             Group {
                 HStack {
                     TempoFader(bpm: $session.bpm, range: 35...200)
@@ -873,6 +924,8 @@ struct Player: View {
                 }
                 if page == 2 {
                     VisualizerView(session: session, display: session.display, settings: $visualSettings)
+                } else if page == 3 {
+                    ModulesView(session: session, display: session.display)
                 } else {
                 GeometryReader { available in
             ScrollView([.horizontal, .vertical]) {

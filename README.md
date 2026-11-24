@@ -2,7 +2,11 @@
 
 A native SwiftUI macOS playground for generative USB MIDI, internal synths, rhythm, chance, and modulation. Hardware synthesizers produce their own audio. Internal instruments let you play without hardware.
 
-## Current milestone: 0.8.7
+## Current milestone: 0.9.0
+
+Open **Modules**, add an instrument and press **Play**. Rhythm Rings starts with three software drum voices. Chord Journey and Ambient Waves share the session key and scale, with independent progressions. Use **Outputs** to mirror a part or assign individual chord voices to software instruments and MIDI channels. For a four-note Matriarch drone, select the Matriarch profile, leave **Voice** on **All**, and set the synth to four-note paraphony.
+
+### Previous milestone: 0.8.7
 
 **Essence** adds game-inspired cosmic whimsy, aquatic dream, jungle clockwork, starlit lullaby and modal drone alongside acid and modal dance. Includes five new internal instruments, seven selectable demos, context-aware next chords, moving essence rings, and teal 8-bit / amber 16-bit pixel themes. See [0.8.7 setup and limits](VERSION-0.8.7.md).
 

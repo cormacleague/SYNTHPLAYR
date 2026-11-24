@@ -3,6 +3,8 @@ import Foundation
 @main struct SessionTests {
     static func main() {
         try! BeatMixerChecks.run()
+        try! ModuleChecks.run()
+
         GenerativeChecks.run()
         StabilityChecks.run()
         LiveTrackChecks.run()

@@ -474,7 +474,11 @@ final class PreviewSynth {
     static let endpoint = UInt32.max
     private static let tailSeconds = 2.0
 
-    private let core = PreviewCore(sampleRate: 48000)
+    private let core: PreviewCore
+
+    init(core: PreviewCore = PreviewCore(sampleRate: 48000)) {
+        self.core = core
+    }
     private var engine: AVAudioEngine?
     private var observer: NSObjectProtocol?
     private var pendingSleep: DispatchWorkItem?
